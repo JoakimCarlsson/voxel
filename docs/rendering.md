@@ -62,7 +62,7 @@ rays run from visible surfaces rather than from every grid.
 | # | Pass | Kind | Reads | Writes |
 | --- | --- | --- | --- | --- |
 | 1 | Upload | Host | `RenderFrame` | Frame uniforms, lights, grid table, voxels, palettes, cell indexes, smoke densities, visible grids |
-| 1b | World volume | Compute, 4x4x4 groups, one 256-thread group per grid on a rebuild | Grid table, voxels | World ids and occupancy, only where a grid changed |
+| 1b | World volume | Compute, 4x4x4 groups, 64 groups of 256 threads per grid on a rebuild or a splat | Grid table, voxels | World ids and occupancy, only where a grid changed |
 | 1b2 | Sky light | Compute, 16x2x2 groups of one ray per thread, only while the ambient light is the sky's | World volume, cell indexes, group 0 | Sky light volume: the cells that entered a cascade, then a share of the cells of each |
 | 1c | Cloud shadow | Compute, 8x8 groups, 256x256, only with clouds enabled; the first frame also generates the cloud noise | Cloud noise, group 0 | Cloud shadow map |
 | 1d | Cover map | Compute, 8x8 groups, 256x256, only while wetness, puddles or snow are set or a field particle effect stops at cover | World volume, group 0 | Cover map |
@@ -403,10 +403,18 @@ lists the gathers read.
 
 All grids live in one voxel buffer and one palette buffer, indexed through the
 grid table, so a shadow or occlusion ray started in one grid can hit any other.
-Each grid owns a slot in both buffers that stays put between frames: a new grid
+Each grid owns a slot in the voxel buffer that stays put between frames: a new grid
 or one whose `version()` changed has only its own slot written, a grid that
 goes away returns its slot to a free list, and a buffer that has to grow
-carries what it held over on the GPU. Streaming grids in and out therefore costs the
+carries what it held over on the GPU. A grid of 65536 voxels or more whose
+owner names the boxes of voxels written since the last frame
+(`frame::Grid::changed`, which the stage fills from
+`Grid::cells_changed_since`) has only those boxes written, and the occupancy
+bits of the bricks they touch redone, so a crater in a terrain chunk uploads
+the crater. Grids whose palettes hold the same materials read one palette
+between them: a palette is written when the first grid takes it and freed when
+the last lets go, so the fragments of a wall cost their voxels and no palette
+room of their own. Streaming grids in and out therefore costs the
 grids that moved, not the whole scene. A buffer grows to the next power of two,
 clamped to the largest size the device binds: the smaller of its
 `max_storage_buffer_binding_size` and `max_buffer_size`, rounded down to a
@@ -419,11 +427,13 @@ traced, the grids that have slots keep them, and it is tried again every frame
 until room is freed. The renderer says so once on the standard error, with the
 bytes needed and the limit, and again only after every grid fitted in between.
 A game reads the bytes in use and the limit from `Scene::voxel_memory`
-([Voxel memory](api/scene/voxel-memory.md)). The grid table is rewritten every
+([Voxel memory](api/scene/voxel-memory.md)). The grid table is laid out every
 frame, which is what a
 moving rigid body needs: this frame's records, then the previous frame's,
 matched to this frame's grids by handle, and a grid that did not exist last
-frame gets its current record, so it reads as not having moved.
+frame gets its current record, so it reads as not having moved. Only the
+stretch of records that differs from what the buffer holds is written, so a
+scene whose grids rest uploads none of it.
 
 ## Primary pass
 
@@ -839,11 +849,24 @@ compute pass, each reading its box from a uniform slot at its own dynamic
 offset. A frame in which nothing moved touches the volume not at all, and
 neither does a grid that comes or goes outside it.
 
+An edited grid whose owner names the boxes of voxels that changed
+(`frame::Grid::changed`) marks the cells of those boxes and not its whole box,
+so a crater in a building dirties the crater. More than 128 boxes are united
+by the block of the volume their lowest corner lies in, blocks of 16 cells
+first and then of twice that until 128 are left, and boxes that touch are
+united while their union is at most half as large again as the two, so a
+cloud of debris does not chain into one box around all of it. A region is
+then filled the cheaper of two ways: `gather`, which costs its cells times
+the grids that touch it and suits the small box around a moving body, or a
+clear followed by `splat`, which writes every voxel of those grids and suits a
+large region full of fragments. `splat` and `build` give each grid 64
+workgroups, so a grid of millions of voxels is written by sixteen thousand
+threads and not by 256.
+
 The whole volume is rebuilt instead, by clearing the buffer and splatting every
 grid's voxels with `build`, on the first frame, when the buffer is
-replaced, when the volume's origin, size or enablement changes, and when the
-dirty boxes exceed 16 after merging, 256 before it, or an eighth of the
-volume.
+replaced, when the volume's origin, size or enablement changes, and when
+filling the dirty regions would cost about as much as the rebuild.
 
 ## Temporal pass
 

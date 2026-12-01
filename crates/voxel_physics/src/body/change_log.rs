@@ -27,6 +27,11 @@ impl ChangeLog {
         mem::take(&mut *self.lock())
     }
 
+    /// Appends every waiting slot to `slots`, leaving the log as it is.
+    pub fn copy_to(&self, slots: &mut Vec<u32>) {
+        slots.extend_from_slice(&self.lock());
+    }
+
     /// Tells whether no slot is waiting.
     pub fn is_empty(&self) -> bool {
         self.lock().is_empty()

@@ -2,6 +2,9 @@
 //! sub effects, the voxel collision of particles, and the conversion of effects
 //! and particles to what a frame reads.
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
 use voxel_assets::AssetLibrary;
 use voxel_document as doc;
 use voxel_grid::{Coord, Grid, VOXEL_SIZE_METERS, material_is_solid};
@@ -93,11 +96,21 @@ struct Entry<'a> {
     inverse: Basis,
 }
 
+/// Metres along a side of the blocks of the world the grids are sorted into.
+const BLOCK_METERS: f32 = 3.2;
+
+/// Most blocks a swept segment may cross before every grid is looked at
+/// instead of the blocks: a particle that moves that far in one step is rare.
+const MAX_CROSSED_BLOCKS: i64 = 512;
+
 /// Sweeps particles against voxel grids.
 #[derive(Default)]
 pub struct GridCollider<'a> {
     /// The grids.
     entries: Vec<Entry<'a>>,
+    /// The grids that reach into each block of the world, once a particle
+    /// was swept.
+    blocks: OnceLock<HashMap<[i32; 3], Vec<u32>>>,
 }
 
 /// The components of a vector by axis.
@@ -135,6 +148,7 @@ impl<'a> GridCollider<'a> {
             bounds: world_bounds(grid),
             inverse: grid.transform().basis.inverse(),
         });
+        self.blocks = OnceLock::new();
     }
 
     /// Whether no grid was added.
@@ -272,15 +286,45 @@ fn sweep_grid(entry: &Entry<'_>, from: Vec3, to: Vec3, best: &mut f32) -> Option
     None
 }
 
-impl ParticleCollider for GridCollider<'_> {
-    /// Sweeps a point from one position to another and returns the nearest
-    /// contact among the grids.
-    fn sweep(&self, from: Vec3, to: Vec3) -> Option<ParticleContact> {
-        let segment = Aabb::new(from.min(to), from.max(to));
+impl GridCollider<'_> {
+    /// The block of the world a coordinate lies in.
+    fn block(value: f32) -> i32 {
+        (value / BLOCK_METERS).floor() as i32
+    }
+
+    /// Which grids reach into each block of the world, by the block's
+    /// coordinates, each list in the order the grids were added. Built the
+    /// first time a particle is swept, so a frame in which no particle
+    /// collides does not pay for it.
+    fn blocks(&self) -> &HashMap<[i32; 3], Vec<u32>> {
+        self.blocks.get_or_init(|| {
+            let mut blocks: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
+            for (index, entry) in self.entries.iter().enumerate() {
+                let (low, high) = (entry.bounds.min, entry.bounds.max);
+                for z in Self::block(low.z)..=Self::block(high.z) {
+                    for y in Self::block(low.y)..=Self::block(high.y) {
+                        for x in Self::block(low.x)..=Self::block(high.x) {
+                            blocks.entry([x, y, z]).or_default().push(index as u32);
+                        }
+                    }
+                }
+            }
+            blocks
+        })
+    }
+
+    /// Sweeps a segment against the grids of `candidates`, in their order.
+    fn sweep_among(
+        &self,
+        candidates: &[u32],
+        (from, to): (Vec3, Vec3),
+        segment: &Aabb,
+    ) -> Option<ParticleContact> {
         let mut best = f32::INFINITY;
         let mut closest = None;
-        for entry in &self.entries {
-            if !entry.bounds.overlaps(&segment) {
+        for &index in candidates {
+            let entry = &self.entries[index as usize];
+            if !entry.bounds.overlaps(segment) {
                 continue;
             }
             if let Some(contact) = sweep_grid(entry, from, to, &mut best) {
@@ -288,6 +332,55 @@ impl ParticleCollider for GridCollider<'_> {
             }
         }
         closest
+    }
+}
+
+impl ParticleCollider for GridCollider<'_> {
+    /// Sweeps a point from one position to another and returns the nearest
+    /// contact among the grids.
+    ///
+    /// Only the grids that reach into the blocks of the world the segment
+    /// crosses are looked at, in the order they were added, so a sweep costs
+    /// the grids near the particle and not every grid of the scene, and finds
+    /// what a sweep against every grid finds.
+    fn sweep(&self, from: Vec3, to: Vec3) -> Option<ParticleContact> {
+        let segment = Aabb::new(from.min(to), from.max(to));
+        let blocks = self.blocks();
+        let low = [
+            Self::block(segment.min.x),
+            Self::block(segment.min.y),
+            Self::block(segment.min.z),
+        ];
+        let high = [
+            Self::block(segment.max.x),
+            Self::block(segment.max.y),
+            Self::block(segment.max.z),
+        ];
+        if low == high {
+            let candidates = blocks.get(&low)?;
+            return self.sweep_among(candidates, (from, to), &segment);
+        }
+        let crossed = (high[0] - low[0] + 1) as i64
+            * (high[1] - low[1] + 1) as i64
+            * (high[2] - low[2] + 1) as i64;
+        let mut candidates: Vec<u32> = if crossed > MAX_CROSSED_BLOCKS {
+            (0..self.entries.len() as u32).collect()
+        } else {
+            let mut found = Vec::new();
+            for z in low[2]..=high[2] {
+                for y in low[1]..=high[1] {
+                    for x in low[0]..=high[0] {
+                        if let Some(list) = blocks.get(&[x, y, z]) {
+                            found.extend_from_slice(list);
+                        }
+                    }
+                }
+            }
+            found
+        };
+        candidates.sort_unstable();
+        candidates.dedup();
+        self.sweep_among(&candidates, (from, to), &segment)
     }
 }
 
@@ -327,8 +420,10 @@ pub const fn field_state(state: &voxel_particles::field::FieldState) -> FieldSta
     }
 }
 
-/// Converts the draw settings of an effect to a particle style.
-fn style(draw: &doc::Draw) -> ParticleStyle {
+/// Converts the draw settings of an effect to a particle style. `clipped` is
+/// whether the particles collide with the voxels, which also cuts their
+/// sprites off at them.
+fn style(draw: &doc::Draw, clipped: bool) -> ParticleStyle {
     ParticleStyle {
         sprite: match draw.sprite {
             doc::Sprite::Soft => ParticleSprite::Soft,
@@ -337,6 +432,7 @@ fn style(draw: &doc::Draw) -> ParticleStyle {
             doc::Sprite::Cube => ParticleSprite::Cube,
             doc::Sprite::Streak => ParticleSprite::Streak,
             doc::Sprite::Ring => ParticleSprite::Ring,
+            doc::Sprite::Flame => ParticleSprite::Flame,
         },
         billboard: match draw.billboard {
             doc::Billboard::Camera => ParticleBillboard::Camera,
@@ -369,6 +465,7 @@ fn style(draw: &doc::Draw) -> ParticleStyle {
         self_shadow: draw.self_shadow,
         receive_shadows: draw.receive_shadows,
         cast_shadows: draw.cast_shadows,
+        clipped,
     }
 }
 
@@ -471,7 +568,10 @@ impl EffectData {
             local_coords: effect.local_coords,
             wind_influence: effect.wind_influence,
             color: frame_color(effect.color),
-            draw: style(&effect.draw),
+            draw: style(
+                &effect.draw,
+                effect.collision.mode != doc::CollisionMode::Disabled,
+            ),
             field: field(&effect.field),
             light: EffectLight {
                 enabled: effect.light.enabled,

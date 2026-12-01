@@ -46,6 +46,7 @@ pub mod environment;
 pub mod error;
 pub mod foliage;
 mod frame;
+mod handle_set;
 pub mod light;
 mod motion;
 pub mod particles;
@@ -86,6 +87,7 @@ pub use realize::{
 pub use records::{GridEntry, VoxelBodyConfig, default_palette};
 pub use stage::Stage;
 pub use ui::StageUi;
+pub use voxel_bodies::VOXEL_BODY_ANGULAR_DAMP;
 pub use voxel_scene::{
     Body, BodyKind, Break, DestructionStats, Settings as DestructionSettings,
     Split as VoxelBodySplit,

@@ -2,8 +2,11 @@
 //! written back after a step, the recorded pose history that renders a smooth
 //! path between steps, and the bodies that stir particles.
 
+use std::mem;
+
 use voxel_math::{Transform, Vec3};
 use voxel_particles::ParticleMover;
+use voxel_physics::body::RigidHandle;
 use voxel_scene::{BodyKind, ComponentKind};
 use voxel_slot::Handle;
 
@@ -12,6 +15,39 @@ use crate::stage::Stage;
 
 /// Squared speed below which a body no longer stirs particles.
 const PARTICLE_MOVER_REST_SPEED_SQUARED: f32 = 0.05 * 0.05;
+
+/// Merges two lists of rigid bodies that are each in ascending index order
+/// into one in that order, each body once, with whether it came from the
+/// first list.
+fn merge_by_index<'a>(
+    first: &'a [RigidHandle],
+    second: &'a [RigidHandle],
+) -> impl Iterator<Item = (RigidHandle, bool)> + 'a {
+    let (mut left, mut right) = (0, 0);
+    std::iter::from_fn(move || {
+        let next = match (first.get(left), second.get(right)) {
+            (Some(&a), Some(&b)) if a == b => {
+                left += 1;
+                right += 1;
+                (a, true)
+            }
+            (Some(&a), Some(&b)) if (a.index, a.generation) < (b.index, b.generation) => {
+                left += 1;
+                (a, true)
+            }
+            (Some(&a), None) => {
+                left += 1;
+                (a, true)
+            }
+            (_, Some(&b)) => {
+                right += 1;
+                (b, false)
+            }
+            (None, None) => return None,
+        };
+        Some(next)
+    })
+}
 
 impl Stage {
     /// Writes the pose of an entity to the physics bodies it owns.
@@ -65,24 +101,37 @@ impl Stage {
         &self.sim.transform_stats
     }
 
-    /// Writes the pose of every simulated rigid body to the entity that owns it
-    /// and records it for interpolation. A body without an entity writes to its
-    /// grid directly.
+    /// Writes the pose of every simulated rigid body the step changed to the
+    /// entity that owns it and records it for interpolation. A body without
+    /// an entity writes to its grid directly.
+    ///
+    /// A body that neither the step nor an edit changed keeps the pose its
+    /// entity already has, so only the changed bodies are visited, in index
+    /// order, along with those that moved in the step before: their pose is
+    /// recorded once more, which makes the two latest poses equal and lets
+    /// the frames that follow draw them at rest.
     pub(crate) fn apply_body_transforms(&mut self) {
-        for handle in self.sim.world.ordered_rigid_bodies() {
-            let (position, rotation, simulated, transform, grid) = {
-                let body = self.sim.world.rigid_body(handle);
-                (
-                    body.position(),
-                    body.rotation(),
-                    body.simulated(),
-                    *body.transform(),
-                    body.voxel_grid(),
-                )
+        let changed = self.sim.world.take_changed_bodies();
+        let before = mem::take(&mut self.sim.moving);
+        let mut visited = Vec::with_capacity(changed.len() + before.len());
+        let mut moving = Vec::new();
+        for (handle, is_changed) in merge_by_index(&changed, &before) {
+            let Some(body) = self.sim.world.find_rigid_body(handle) else {
+                continue;
             };
+            let (position, rotation, simulated, transform, grid) = (
+                body.position(),
+                body.rotation(),
+                body.simulated(),
+                *body.transform(),
+                body.voxel_grid(),
+            );
             let body = plain_rigid(handle);
-            self.components.record_pose(body, position, rotation);
-            if !simulated {
+            if self.components.record_pose(body, position, rotation) {
+                moving.push(handle);
+            }
+            visited.push(handle);
+            if !simulated || !is_changed {
                 continue;
             }
             let owner = self.components.owner(ComponentKind::RigidBody, body);
@@ -98,6 +147,15 @@ impl Stage {
                 }
             }
         }
+        self.sim.unsettled = if self.sim.interpolation {
+            merge_by_index(&visited, &self.sim.unsettled)
+                .map(|(handle, _)| handle)
+                .collect()
+        } else {
+            moving.clone()
+        };
+        self.sim.moving = moving;
+        self.sim.stepped = visited;
     }
 
     /// Writes a global transform and the derived transforms of its descendants
@@ -132,6 +190,10 @@ impl Stage {
     /// between their last two poses by a fraction. It writes render consumers
     /// only: never an entity transform, a cached global or a physics body.
     /// When interpolation is off it only restores the resolved transforms once.
+    ///
+    /// Only the bodies a step moved are written, and each for one frame more
+    /// after it has stopped, which draws it where it rests; a body at rest
+    /// keeps the transforms it has.
     pub fn apply_transform_interpolation(&mut self, alpha: f32) {
         self.sim.transform_stats.interpolated = 0;
         if !self.sim.interpolation {
@@ -142,17 +204,20 @@ impl Stage {
             return;
         }
         let fraction = alpha.clamp(0.0, 1.0);
-        for handle in self.sim.world.ordered_rigid_bodies() {
-            let body = self.sim.world.rigid_body(handle);
+        let mut unsettled = mem::take(&mut self.sim.unsettled);
+        unsettled.retain(|&handle| {
+            let Some(body) = self.sim.world.find_rigid_body(handle) else {
+                return false;
+            };
             if !body.simulated() {
-                continue;
+                return false;
             }
             let grid = body.voxel_grid();
             let Some(pose) = self
                 .components
                 .interpolated_pose(plain_rigid(handle), fraction)
             else {
-                continue;
+                return false;
             };
             let owner = self
                 .components
@@ -162,10 +227,12 @@ impl Stage {
             } else if let Some(entry) = self.grids.get_mut(grid) {
                 entry.grid.set_transform(&pose);
             } else {
-                continue;
+                return false;
             }
             self.sim.transform_stats.interpolated += 1;
-        }
+            self.components.pose_moved(plain_rigid(handle))
+        });
+        self.sim.unsettled = unsettled;
         self.sim.interpolation_applied = true;
     }
 

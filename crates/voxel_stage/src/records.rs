@@ -1,7 +1,9 @@
 //! The voxel grid and body components.
 
+use std::sync::Arc;
+
 use voxel_grid::{Dims, Grid, Material, PALETTE_SIZE, default_material};
-use voxel_render::frame::{Color, GridFade, Material as FrameMaterial};
+use voxel_render::frame::{Color, GridFade, Material as FrameMaterial, VoxelBox};
 use voxel_scene::BodyKind;
 
 /// The palette a grid starts with: each id's band default.
@@ -33,29 +35,95 @@ pub const fn frame_material(material: &Material) -> FrameMaterial {
 pub struct GridEntry {
     /// The voxels.
     pub grid: Grid,
-    /// The palette converted for the frame.
-    pub(crate) palette: Vec<FrameMaterial>,
-    /// The grid version the palette was converted at.
+    /// The palette converted for the frame. The pieces destruction cuts from
+    /// a grid hold the converted palette of their source while they share its
+    /// palette, so a fragment costs its voxels and not two palettes more.
+    pub(crate) palette: Arc<Vec<FrameMaterial>>,
+    /// The palette version of the grid the palette was converted at.
     pub(crate) palette_version: u64,
     /// How much of the grid the renderer draws: render state only, never saved.
     pub(crate) fade: GridFade,
     /// The occupancy words the renderer keeps beside the voxels, when they
     /// were built ahead of the first frame, with the grid version they hold.
     pub(crate) prebuilt_occupancy: Option<(u64, Vec<u32>)>,
+    /// The content version of the grid the latest frame was built at; zero
+    /// before the first.
+    pub(crate) framed_version: u64,
+    /// Boxes that hold every voxel written between `changed_since` and the
+    /// version the latest frame was built at, when the grid knew them.
+    pub(crate) changed: Vec<VoxelBox>,
+    /// The content version `changed` starts from.
+    pub(crate) changed_since: u64,
 }
 
 impl GridEntry {
-    /// Wraps a grid, fully there.
+    /// Wraps a grid, fully there. Its palette is converted for the frame
+    /// when the next frame is built.
     pub fn new(grid: Grid) -> Self {
-        let mut entry = Self {
+        Self {
             grid,
-            palette: Vec::new(),
+            palette: Arc::default(),
             palette_version: 0,
             fade: GridFade::OPAQUE,
             prebuilt_occupancy: None,
-        };
-        entry.refresh_palette();
+            framed_version: 0,
+            changed: Vec::new(),
+            changed_since: 0,
+        }
+    }
+
+    /// Notes, for the frame being built, which voxels were written since the
+    /// frame before: the renderer then writes those and not the whole grid.
+    pub(crate) fn note_frame(&mut self) {
+        let version = self.grid.version();
+        if self.framed_version == version {
+            return;
+        }
+        self.changed = self
+            .grid
+            .cells_changed_since(self.framed_version)
+            .iter()
+            .map(|cells| VoxelBox {
+                min: [cells.min.x, cells.min.y, cells.min.z],
+                max: [cells.max.x, cells.max.y, cells.max.z],
+            })
+            .collect();
+        self.changed_since = self.framed_version;
+        self.framed_version = version;
+    }
+
+    /// Wraps a grid, fully there, with the converted palette of the first of
+    /// `sources` it shares its palette with, when there is one.
+    pub(crate) fn sharing<'a>(grid: Grid, sources: impl IntoIterator<Item = &'a Self>) -> Self {
+        let shared = sources
+            .into_iter()
+            .find_map(|source| source.palette_for(&grid));
+        let mut entry = Self::new(grid);
+        if let Some(palette) = shared {
+            entry.set_converted_palette(palette);
+        }
         entry
+    }
+
+    /// The converted palette of this entry when it is also that of `grid`:
+    /// the two grids hold one palette at one version, and this entry has
+    /// converted it.
+    pub(crate) fn palette_for(&self, grid: &Grid) -> Option<Arc<Vec<FrameMaterial>>> {
+        (self.palette_converted()
+            && grid.palette_version() == self.grid.palette_version()
+            && grid.shares_palette(&self.grid))
+        .then(|| Arc::clone(&self.palette))
+    }
+
+    /// Takes a converted palette as that of the grid as it is now.
+    pub(crate) fn set_converted_palette(&mut self, palette: Arc<Vec<FrameMaterial>>) {
+        self.palette = palette;
+        self.palette_version = self.grid.palette_version();
+    }
+
+    /// Whether the converted palette is that of the grid as it is now.
+    pub(crate) fn palette_converted(&self) -> bool {
+        !self.palette.is_empty() && self.palette_version == self.grid.palette_version()
     }
 
     /// Wraps a grid whose occupancy words, as
@@ -75,13 +143,13 @@ impl GridEntry {
             .map(|(_, words)| words.as_slice())
     }
 
-    /// Converts the palette again when the grid changed.
+    /// Converts the palette again when the palette of the grid changed.
     pub(crate) fn refresh_palette(&mut self) {
-        if self.palette_version == self.grid.version() && !self.palette.is_empty() {
+        if self.palette_converted() {
             return;
         }
-        self.palette = self.grid.palette().iter().map(frame_material).collect();
-        self.palette_version = self.grid.version();
+        self.palette = Arc::new(self.grid.palette().iter().map(frame_material).collect());
+        self.palette_version = self.grid.palette_version();
     }
 }
 

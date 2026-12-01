@@ -109,6 +109,9 @@ impl world::World {
             set.events.push(events::describe(contact, true));
             self.sleeping_touching += 1;
             self.sleeping_points += contact.manifold.point_count;
+            self.awake_points = self
+                .awake_points
+                .saturating_sub(contact.manifold.point_count);
         }
 
         {

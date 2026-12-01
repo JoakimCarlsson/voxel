@@ -28,6 +28,7 @@ the next step, and the step refreshes the velocities of kinematic bodies.
 | `shape_count(&self) -> usize` | |
 | `box_shape(&self, shape::Index) -> Result<&Cuboid, body::Error>` | `ShapeIndexOutOfRange` for a bad index. |
 | `boxes(&self) -> &[Cuboid]` | |
+| `patch_voxels(&mut self, shape::Index, changed: &[([u32; 3], [u32; 3])], patch: impl FnOnce(&mut VoxelCollision)) -> Result<(), body::Error>` | Changes cells of a voxel shape in place. `ShapeIndexOutOfRange` when there is no voxel shape at the index. |
 
 ## Pose
 
@@ -43,6 +44,15 @@ Moving a static body or changing its shapes re-inserts it into the broadphase
 at the next step, drops its contacts and wakes every rigid body that was
 touching it. Static bodies are meant to move rarely; a body that moves every
 frame is kinematic instead.
+
+`patch_voxels` is the exception, and what the scene uses when a static voxel
+body is chipped. `patch` brings the collision data up to date without
+changing the extent of the grid, and `changed` are boxes of cells, lowest
+cell through highest, that hold every cell it changes. The shape, its
+broadphase proxy and its contacts stay. At the next step only the contacts of
+rigid shapes whose bounds reach a changed box have their manifolds rebuilt,
+and only those bodies are woken, so rubble asleep at one end of a building
+stays asleep while the other end is shot at.
 
 ## Kinematic motion
 

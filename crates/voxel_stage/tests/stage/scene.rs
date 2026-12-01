@@ -282,3 +282,78 @@ fn particles_collide_with_voxel_grids() {
             .is_none()
     );
 }
+
+/// A sweep against many grids scattered about the world, which looks only
+/// at the grids near the segment, finds the contact that sweeping every grid
+/// on its own finds: for short segments and for long ones, on both sides of
+/// the origin.
+#[test]
+fn a_sweep_among_many_grids_finds_the_nearest_contact() {
+    use voxel_grid::{Grid, default_material};
+    use voxel_particles::ParticleCollider;
+    use voxel_stage::particles::GridCollider;
+    let palette: Vec<_> = (0..=255u8).map(default_material).collect();
+    let mut seed = 0x1234_5678_9ABC_DEF1_u64;
+    let mut next = |limit: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % u64::from(limit)) as f32
+    };
+    let grids: Vec<Grid> = (0..300)
+        .map(|_| {
+            let dims = Dims {
+                x: 2 + next(9) as u32,
+                y: 2 + next(9) as u32,
+                z: 2 + next(9) as u32,
+            };
+            let origin = Vec3::new(
+                next(160) * 0.1 - 8.0,
+                next(80) * 0.1 - 4.0,
+                next(160) * 0.1 - 8.0,
+            );
+            let cells = vec![60_u8; dims.volume()];
+            Grid::from_cells(dims, origin, &palette, cells).expect("grid")
+        })
+        .collect();
+    let mut all = GridCollider::default();
+    for grid in &grids {
+        all.add(grid);
+    }
+    let mut hits = 0;
+    for round in 0..600 {
+        let from = Vec3::new(
+            next(160) * 0.1 - 8.0,
+            next(80) * 0.1 - 4.0,
+            next(160) * 0.1 - 8.0,
+        );
+        let reach = if round % 3 == 0 { 300.0 } else { 20.0 };
+        let to = from
+            + Vec3::new(
+                (next(reach as u32) - reach * 0.5) * 0.1,
+                (next(reach as u32) - reach * 0.5) * 0.1,
+                (next(reach as u32) - reach * 0.5) * 0.1,
+            );
+        let nearest = grids
+            .iter()
+            .filter_map(|grid| {
+                let mut one = GridCollider::default();
+                one.add(grid);
+                one.sweep(from, to)
+            })
+            .map(|contact| (contact.position - from).length())
+            .fold(f32::INFINITY, f32::min);
+        let found = all.sweep(from, to);
+        match found {
+            Some(contact) => {
+                hits += 1;
+                assert!(
+                    ((contact.position - from).length() - nearest).abs() < 1e-4,
+                    "round {round}"
+                );
+            }
+            None => assert!(nearest.is_infinite(), "round {round}"),
+        }
+    }
+    assert!(hits > 100, "only {hits} sweeps hit");
+}

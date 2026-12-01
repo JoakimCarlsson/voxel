@@ -10,12 +10,19 @@ use voxel_slot::Handle;
 use crate::destruction::replace_shapes;
 use crate::error::StageError;
 use crate::physics::{plain_rigid, plain_static};
-use crate::records::{GridEntry, VoxelBodyConfig, default_palette};
+use crate::records::{GridEntry, VoxelBodyConfig};
 use crate::stage::Stage;
+
+/// The angular damping a dynamic voxel body starts with, each second: it
+/// leaves 0.996 of a body's spin after a step of a sixtieth of a second, so
+/// that debris tumbles to a stop instead of spinning on. A game sets another
+/// with `Rigid::set_angular_damp`.
+pub const VOXEL_BODY_ANGULAR_DAMP: f32 = 0.24;
 
 impl Stage {
     /// Creates the physics body of a voxel body of a kind, at a pose, and
-    /// returns its rigid and static handles, of which one is invalid.
+    /// returns its rigid and static handles, of which one is invalid. A rigid
+    /// body gets [`VOXEL_BODY_ANGULAR_DAMP`].
     pub(crate) fn new_physics_body(
         &mut self,
         kind: BodyKind,
@@ -29,6 +36,7 @@ impl Stage {
             body.set_transform(transform);
             body.set_linear_velocity(motion.linear);
             body.set_angular_velocity(motion.angular);
+            body.set_angular_damp(VOXEL_BODY_ANGULAR_DAMP);
             body.set_voxel_grid(grid);
             return (plain_rigid(handle), Handle::default());
         }
@@ -76,8 +84,7 @@ impl Stage {
         config: VoxelBodyConfig,
     ) -> Result<Handle, StageError> {
         self.require_voxel_body_slots(entity)?;
-        let grid = Grid::new(config.dims, Vec3::ZERO, &default_palette())
-            .map_err(|error| StageError::new(format!("cannot create a voxel grid: {error:?}")))?;
+        let grid = self.default_grid(config.dims)?;
         Ok(self.insert_voxel_body(entity, config, GridEntry::new(grid), None))
     }
 
@@ -97,7 +104,7 @@ impl Stage {
         let transform = self.entity_global_transform(entity);
         entry.grid.set_transform(&transform);
         let version = entry.grid.version();
-        let grid = self.grids.insert(entry);
+        let grid = self.insert_grid(entry);
         self.register(entity, ComponentKind::VoxelGrid, grid);
         let (rigid, fixed) =
             self.new_physics_body(config.kind, &transform, &Motion::default(), grid);

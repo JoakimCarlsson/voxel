@@ -13,5 +13,7 @@ pub use aabb::Aabb;
 pub use basis::{Basis, Transform};
 pub use mat4::Mat4;
 pub use quat::Quat;
-pub use scalar::{clamp, max, min, select_clamp, select_max, select_min};
+pub use scalar::{
+    ceil_to_i32, clamp, floor_to_i32, max, min, select_clamp, select_max, select_min,
+};
 pub use vec3::Vec3;

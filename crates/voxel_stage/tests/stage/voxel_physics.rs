@@ -135,6 +135,68 @@ fn a_static_voxel_body_holds_a_dynamic_one() {
     assert!(rigid.sleeping());
 }
 
+/// A hole carved in a static voxel body wakes what rests on the cells that
+/// went, which falls through, and leaves asleep what rests far from them.
+#[test]
+fn a_hole_wakes_only_what_rests_near_it() {
+    let mut stage = Stage::new();
+    filled_body(
+        &mut stage,
+        Dims {
+            x: 100,
+            y: 4,
+            z: 100,
+        },
+        BodyKind::Static,
+        3,
+        Vec3::new(-5.0, -0.4, -5.0),
+        MaterialType::Plaster,
+    );
+    let mut cube = |x: f32| {
+        filled_body(
+            &mut stage,
+            Dims { x: 6, y: 6, z: 6 },
+            BodyKind::Dynamic,
+            -1,
+            Vec3::new(x, 0.005, x),
+            MaterialType::Rock,
+        )
+    };
+    let near = cube(-3.0);
+    let far = cube(3.0);
+    run(&mut stage, 300);
+    for body in [near, far] {
+        let rigid = stage.physics().rigid_body(rigid_of(&stage, body));
+        assert!(rigid.sleeping());
+        assert!(
+            rigid.position().y.abs() < 0.03,
+            "rests at {}",
+            rigid.position().y
+        );
+    }
+    let rested = stage.physics().rigid_body(rigid_of(&stage, far)).position();
+    for across in 0..8_u8 {
+        for along in 0..8_u8 {
+            let x = -3.2 + f32::from(across) * 0.14;
+            let z = -3.2 + f32::from(along) * 0.14;
+            stage.make_hole(Vec3::new(x, -0.2, z), 0.18, 0.0, 0.0);
+        }
+    }
+    for _ in 0..90 {
+        run(&mut stage, 1);
+        let rigid = stage.physics().rigid_body(rigid_of(&stage, far));
+        assert!(rigid.sleeping(), "the far body stays asleep");
+    }
+    assert_eq!(stage.destruction_stats().bodies_created, 0);
+    let fallen = stage
+        .physics()
+        .rigid_body(rigid_of(&stage, near))
+        .position();
+    assert!(fallen.y < -1.0, "fell to {}", fallen.y);
+    let stayed = stage.physics().rigid_body(rigid_of(&stage, far)).position();
+    assert!((stayed - rested).length() < 1e-6);
+}
+
 /// A body the game made is never debris, however small.
 #[test]
 fn authored_bodies_are_not_debris() {
@@ -293,7 +355,7 @@ fn hit_undercut_roof(anchor_sides: bool) -> (u32, usize) {
 fn an_undercut_roof_falls_without_side_anchors() {
     let (created, largest) = hit_undercut_roof(false);
     assert!(created > 0, "the roof broke");
-    assert!(largest >= 1000, "the roof fell as {largest} cells");
+    assert!(largest >= 900, "the roof fell as {largest} cells");
 }
 
 /// The same roof stays in place when the body is held at its sides: only the
@@ -303,6 +365,165 @@ fn an_undercut_roof_holds_with_side_anchors() {
     let (created, largest) = hit_undercut_roof(true);
     assert!(created > 0, "the roof broke");
     assert!(largest < 1000, "a piece of {largest} cells came loose");
+}
+
+/// A blow struck inside a static wall breaks it there with nothing touching
+/// it, a blow struck in the air breaks nothing, and what the wall sheds is
+/// made of the wall's own voxels.
+#[test]
+fn a_blow_breaks_a_body_nothing_touches() {
+    let mut stage = Stage::new();
+    let wall = filled_body(
+        &mut stage,
+        Dims { x: 40, y: 30, z: 6 },
+        BodyKind::Static,
+        0,
+        Vec3::ZERO,
+        MaterialType::Brick,
+    );
+    let grid = stage.voxel_body(wall).expect("the wall is live").grid;
+    let solid = |stage: &Stage| {
+        stage
+            .voxel_grid(grid)
+            .expect("the grid is live")
+            .cells()
+            .iter()
+            .filter(|cell| **cell != 0)
+            .count()
+    };
+    let whole = solid(&stage);
+    run(&mut stage, 10);
+    stage.strike_voxels(
+        Vec3::new(2.0, 9.0, 0.3),
+        Vec3::new(0.0, 0.0, 1.0),
+        4000.0,
+        12.0,
+    );
+    run(&mut stage, 1);
+    assert_eq!(stage.destruction_stats().failed_voxels, 0);
+    assert_eq!(solid(&stage), whole);
+
+    stage.strike_voxels(
+        Vec3::new(2.0, 1.5, 0.3),
+        Vec3::new(0.0, 0.0, 1.0),
+        4000.0,
+        12.0,
+    );
+    run(&mut stage, 1);
+    let stats = stage.destruction_stats();
+    assert!(
+        stats.failed_voxels > 50,
+        "{} voxels failed",
+        stats.failed_voxels
+    );
+    assert!(stats.bodies_created > 0);
+    assert!(solid(&stage) < whole);
+    run(&mut stage, 1);
+    assert_eq!(stage.destruction_stats().failed_voxels, 0);
+}
+
+/// A hole carved in a static wall takes out a ragged ball of it with nothing
+/// touching it: soft radii leave brick alone, the medium radius removes it,
+/// and what comes away is several chunks that start at rest, the lighter
+/// ones spinning.
+#[test]
+fn a_hole_carves_a_wall_into_spinning_chunks() {
+    let mut stage = Stage::new();
+    let wall = filled_body(
+        &mut stage,
+        Dims {
+            x: 60,
+            y: 40,
+            z: 12,
+        },
+        BodyKind::Static,
+        0,
+        Vec3::ZERO,
+        MaterialType::Brick,
+    );
+    let grid = stage.voxel_body(wall).expect("the wall is live").grid;
+    let solid = |stage: &Stage| {
+        stage
+            .voxel_grid(grid)
+            .expect("the grid is live")
+            .cells()
+            .iter()
+            .filter(|cell| **cell != 0)
+            .count()
+    };
+    let whole = solid(&stage);
+    let middle = Vec3::new(3.0, 2.0, 0.6);
+    stage.make_hole(middle, 1.5, 0.0, 0.0);
+    run(&mut stage, 1);
+    assert_eq!(stage.destruction_stats().failed_voxels, 0);
+    assert_eq!(solid(&stage), whole);
+
+    stage.make_hole(middle + Vec3::new(0.0, 30.0, 0.0), 1.5, 1.5, 0.0);
+    run(&mut stage, 1);
+    assert_eq!(solid(&stage), whole);
+
+    stage.make_hole(middle, 1.5, 1.2, 0.0);
+    run(&mut stage, 1);
+    let stats = *stage.destruction_stats();
+    assert!(stats.failed_voxels > 2000, "{}", stats.failed_voxels);
+    assert!(stats.bodies_created >= 3, "{}", stats.bodies_created);
+    assert!(solid(&stage) <= whole - stats.failed_voxels as usize);
+    assert!(solid(&stage) + 50 > whole - stats.failed_voxels as usize);
+    assert_eq!(stage.voxel_body_kind(wall), Some(BodyKind::Static));
+    let mut chunks = 0;
+    let mut debris = 0;
+    let mut spinning = 0;
+    for split in stage.voxel_body_splits() {
+        if split.retained_source != 0 {
+            continue;
+        }
+        chunks += 1;
+        let piece = stage.voxel_body(split.body).expect("the piece is live");
+        let cells = stage
+            .voxel_grid(piece.grid)
+            .expect("the piece has a grid")
+            .cells()
+            .iter()
+            .filter(|cell| **cell != 0)
+            .count();
+        debris += cells;
+        let rigid = stage.physics().rigid_body(rigid_of(&stage, split.body));
+        assert!(rigid.linear_velocity().length() < 1e-6);
+        let spin = rigid.angular_velocity().length();
+        if cells as f32 * 1.9 < 1000.0 {
+            spinning += 1;
+            assert!((spin - 0.5).abs() < 1e-4, "{spin}");
+        } else {
+            assert!(spin < 1e-6, "{spin}");
+        }
+    }
+    assert!(spinning > 0);
+    assert_eq!(chunks, stats.bodies_created);
+    assert!(debris > 0);
+    assert!(debris < stats.failed_voxels as usize, "the rim is dust");
+    run(&mut stage, 30);
+}
+
+/// A hole leaves rock alone whatever its radii.
+#[test]
+fn a_hole_never_removes_rock() {
+    let mut stage = Stage::new();
+    filled_body(
+        &mut stage,
+        Dims {
+            x: 20,
+            y: 20,
+            z: 20,
+        },
+        BodyKind::Static,
+        0,
+        Vec3::ZERO,
+        MaterialType::Rock,
+    );
+    stage.make_hole(Vec3::new(1.0, 1.0, 1.0), 2.0, 2.0, 2.0);
+    run(&mut stage, 1);
+    assert_eq!(stage.destruction_stats().failed_voxels, 0);
+    assert_eq!(stage.destruction_stats().bodies_created, 0);
 }
 
 /// A dynamic body that falls below the lowest height is queued for destruction

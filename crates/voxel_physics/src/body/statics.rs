@@ -1,9 +1,13 @@
 //! Bodies of box shapes that never respond to forces, optionally driven
 //! kinematically.
 
+use std::sync::Arc;
+
 use crate::body;
+use crate::material::Material;
 use crate::shape;
 use crate::shape::Cuboid;
+use crate::voxels::VoxelCollision;
 use voxel_math::{Quat, Transform, Vec3};
 
 /// A body of box shapes that never responds to forces, optionally driven
@@ -32,6 +36,9 @@ pub struct Static {
     pub(crate) kinematic: bool,
     /// Whether the next pose change is a teleport rather than a motion.
     pub(crate) teleport: bool,
+    /// Boxes in body space around the cells of voxel shapes that were changed
+    /// in place since the world last looked at the body.
+    pub(crate) patched: Vec<Cuboid>,
 }
 
 impl Default for Static {
@@ -49,6 +56,7 @@ impl Default for Static {
             simulated: true,
             kinematic: false,
             teleport: false,
+            patched: Vec::new(),
         }
     }
 }
@@ -98,6 +106,60 @@ impl Static {
     /// Returns all shapes in index order.
     pub fn boxes(&self) -> &[Cuboid] {
         &self.shapes
+    }
+
+    /// Changes cells of the voxel shape `index` in place, keeping the shape,
+    /// its place in the broadphase and its contacts.
+    ///
+    /// `patch` is handed the collision data of the shape to bring up to date;
+    /// it must leave the extent of the grid as it is. `changed` are boxes of
+    /// cells, each from its lowest cell through its highest, that between
+    /// them hold every cell `patch` changes. At the next step the world
+    /// rebuilds the manifolds of the contacts near those boxes and wakes the
+    /// bodies near them, and leaves every other contact and sleeping body of
+    /// the body alone; replacing the shape instead drops them all. That is
+    /// what lets a building be chipped at one end while a pile of rubble
+    /// sleeps at the other.
+    ///
+    /// # Errors
+    ///
+    /// [`body::Error::ShapeIndexOutOfRange`] when the body has no voxel shape
+    /// at `index`.
+    pub fn patch_voxels(
+        &mut self,
+        index: shape::Index,
+        changed: &[([u32; 3], [u32; 3])],
+        patch: impl FnOnce(&mut VoxelCollision),
+    ) -> Result<(), body::Error> {
+        let shape = self
+            .shapes
+            .get_mut(index as usize)
+            .ok_or(body::Error::ShapeIndexOutOfRange)?;
+        let voxels = shape
+            .voxels
+            .as_mut()
+            .ok_or(body::Error::ShapeIndexOutOfRange)?;
+        let voxels = Arc::make_mut(voxels);
+        patch(voxels);
+        let half_cell = voxels.size() * 0.5;
+        for &(low, high) in changed {
+            let cell = |corner: [u32; 3]| {
+                let [x, y, z] = corner.map(|at| i32::try_from(at).unwrap_or(i32::MAX));
+                voxels.cell_center(x, y, z)
+            };
+            let (first, last) = (cell(low), cell(high));
+            self.patched.push(Cuboid {
+                half_extents: (last - first).abs() * 0.5
+                    + Vec3::new(half_cell, half_cell, half_cell),
+                transform: Transform::new(
+                    shape.transform.basis,
+                    shape.transform.transform_point((first + last) * 0.5),
+                ),
+                material: Material::default(),
+                voxels: None,
+            });
+        }
+        Ok(())
     }
 
     /// Sets the pose, normalising the rotation through a quaternion. A pose

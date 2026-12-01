@@ -1,6 +1,7 @@
 //! The destruction pass: the step's impacts become stress in the grids of the
-//! bodies they hit, the stress breaks cells off and splits the bodies into
-//! pieces, and the pieces become bodies of their own.
+//! bodies they hit and its holes carve the grids they reach, the cells that
+//! fail break off and split the bodies into pieces, and the pieces become
+//! bodies of their own.
 
 use voxel_grid::{Color, VOXEL_SIZE_METERS};
 use voxel_math::{Transform, Vec3, select_max, select_min};
@@ -14,6 +15,17 @@ const SETTLE_STEPS: u64 = 8;
 
 /// The most voxels a pass breaks off.
 const BREAK_LIMIT: usize = 4096;
+
+/// Radians a second a light piece is set spinning at when it comes loose,
+/// about an axis of its own, so that what breaks does not move as one.
+const SPIN_KICK: f32 = 0.5;
+
+/// Kilograms from which on a piece is too heavy to be set spinning.
+const SPIN_MASS_LIMIT: f32 = 1000.0;
+
+/// The share of its soft radius a hole may reach beyond it where its edge
+/// bulges.
+const HOLE_BULGE: f32 = 1.3;
 
 /// The destruction settings of a scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +79,36 @@ pub struct Impact {
     pub closing_speed: f32,
     /// The impulse of the contact.
     pub impulse: f32,
+}
+
+/// A blow struck at a point of the world by nothing the physics knows of,
+/// such as an explosion: it damages every voxel body it reaches as an impact
+/// there would.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blow {
+    /// Where it strikes.
+    pub point: Vec3,
+    /// The unit direction it pushes along, which what breaks off flies in.
+    pub direction: Vec3,
+    /// Its impulse in newton seconds.
+    pub impulse: f32,
+    /// The fastest what breaks off may fly, in metres a second.
+    pub speed: f32,
+}
+
+/// A hole carved at a point of the world: a ragged ball that removes soft
+/// materials throughout, harder ones only nearer its middle and the hardest
+/// nowhere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hole {
+    /// The middle of the hole.
+    pub point: Vec3,
+    /// Metres within which the softest class of materials is removed.
+    pub soft_radius: f32,
+    /// Metres within which the middle class is removed as well.
+    pub medium_radius: f32,
+    /// Metres within which the hard class is removed as well.
+    pub hard_radius: f32,
 }
 
 /// How an impact spreads over a grid.
@@ -126,7 +168,7 @@ pub struct Summary {
 
 /// One group of cells of a fracture; laid out with a fixed field order.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Component {
     /// The least coordinate.
     pub min: [u32; 3],
@@ -136,6 +178,9 @@ pub struct Component {
     pub anchored: u32,
     /// The cells in the group.
     pub cell_count: u32,
+    /// The mass of the group in kilograms; zero for the group the source
+    /// keeps.
+    pub mass: f32,
 }
 
 /// The two kinds of group a fracture finds.
@@ -302,6 +347,44 @@ fn settled(bodies: &Bodies, handle: Handle) -> bool {
             .is_none_or(|body| bodies.physics_step - body.created_step >= SETTLE_STEPS)
 }
 
+/// The damage of a body in a pass, made when the body has none yet; none for
+/// a handle the pass does not know.
+fn damage_of<'a>(
+    pass: &'a mut Vec<Damage>,
+    indices: &mut [Option<usize>],
+    handle: Handle,
+) -> Option<&'a mut Damage> {
+    let entry = indices.get_mut(handle.index as usize)?;
+    let position = *entry.get_or_insert_with(|| {
+        pass.push(Damage {
+            body: handle,
+            slot: u32::try_from(pass.len()).unwrap_or(u32::MAX),
+            impulse: Vec3::ZERO,
+            closing_speed: 0.0,
+        });
+        pass.len() - 1
+    });
+    pass.get_mut(position)
+}
+
+/// A direction of length one that looks random and follows from `seed` alone.
+fn scattered_axis(seed: u64) -> Vec3 {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03;
+    let mut next = || {
+        state ^= state >> 29;
+        state = state.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        state ^= state >> 32;
+        ((state >> 40) as f32 / 8_388_608.0) - 1.0
+    };
+    let found = Vec3::new(next(), next(), next());
+    let length = found.length();
+    if length > 1.0e-3 {
+        found / length
+    } else {
+        Vec3::new(0.0, 1.0, 0.0)
+    }
+}
+
 impl Bodies {
     /// Adds the stress of one hit to the body it hit.
     fn accumulate<H: Host>(
@@ -317,28 +400,19 @@ impl Bodies {
         let Some(body) = self.get(handle) else {
             return Ok(());
         };
-        let Some(entry) = indices.get_mut(handle.index as usize) else {
+        let Some(found) = damage_of(pass, indices, handle) else {
             return Ok(());
         };
-        let position = *entry.get_or_insert_with(|| {
-            pass.push(Damage {
-                body: handle,
-                slot: u32::try_from(pass.len()).unwrap_or(u32::MAX),
-                impulse: Vec3::ZERO,
-                closing_speed: 0.0,
-            });
-            pass.len() - 1
-        });
-        let found = &mut pass[position];
         found.impulse += hit.direction * impulse;
         found.closing_speed = select_max(found.closing_speed, hit.closing_speed);
+        let slot = found.slot;
         let pose = host.pose(body).transform;
         let params = ImpactParams {
             radius: settings.maximum_damage_radius,
             falloff_radius: settings.stress_falloff_radius,
             fixed_step_seconds: host.fixed_step_seconds(),
         };
-        host.add_damage(found.slot, body.grid, &pose, hit.world, impulse, &params)
+        host.add_damage(slot, body.grid, &pose, hit.world, impulse, &params)
     }
 
     /// Turns this step's impacts into damage, breaks voxels, and splits bodies
@@ -352,23 +426,120 @@ impl Bodies {
         if !settings.enabled {
             return Ok(());
         }
-        let impacts = host.impacts();
-        if !impacts
-            .iter()
-            .any(|impact| impact.closing_speed >= settings.minimum_impact_speed)
-        {
+        let impacts = host.impacts(settings.minimum_impact_speed);
+        let blows = host.take_blows();
+        let holes = host.take_holes();
+        if impacts.is_empty() && blows.is_empty() && holes.is_empty() {
             return Ok(());
         }
-        let outcome = self.destroy(host, &impacts, &settings);
+        let outcome = self.destroy(host, &impacts, (&blows, &holes), &settings);
         host.end_pass();
         outcome
     }
 
-    /// Accumulates the damage of the impacts, then fractures each damaged body.
+    /// Every body with its pose and the size of its grid in metres, in index
+    /// order; with `settled_only`, only the bodies old enough to take damage.
+    fn placed<H: Host>(&self, host: &mut H, settled_only: bool) -> Vec<(Handle, Transform, Vec3)> {
+        let mut placed = Vec::new();
+        for &handle in self.table.handles() {
+            let Some(body) = self.table.get(handle) else {
+                continue;
+            };
+            if settled_only && !settled(self, handle) {
+                continue;
+            }
+            let Some(dims) = host.grid_view(body.grid).map(|view| view.dims) else {
+                continue;
+            };
+            let size = Vec3::new(dims.x as f32, dims.y as f32, dims.z as f32) * VOXEL_SIZE_METERS;
+            placed.push((handle, host.pose(body).transform, size));
+        }
+        placed
+    }
+
+    /// Carves every hole out of each body it reaches: one whose grid, grown
+    /// by the reach of the hole, holds its middle. Bodies are tried in index
+    /// order, and a body made a step ago is carved like any other.
+    fn carve<H: Host>(
+        &mut self,
+        host: &mut H,
+        holes: &[Hole],
+        pass: &mut Vec<Damage>,
+        indices: &mut [Option<usize>],
+    ) -> Result<(), Failure> {
+        if holes.is_empty() {
+            return Ok(());
+        }
+        let within = self.placed(host, false);
+        for hole in holes {
+            self.outcome.stats.impacts += 1;
+            let reach = select_max(hole.soft_radius, 0.0) * HOLE_BULGE + VOXEL_SIZE_METERS;
+            for &(handle, transform, size) in &within {
+                let local = transform.basis.transposed() * (hole.point - transform.origin);
+                let inside = local.x >= -reach
+                    && local.y >= -reach
+                    && local.z >= -reach
+                    && local.x <= size.x + reach
+                    && local.y <= size.y + reach
+                    && local.z <= size.z + reach;
+                let Some(body) = self.get(handle).filter(|_| inside) else {
+                    continue;
+                };
+                let Some(slot) = damage_of(pass, indices, handle).map(|found| found.slot) else {
+                    continue;
+                };
+                host.add_hole(slot, body.grid, &transform, hole)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds the stress of every blow to each settled body it reaches: one
+    /// whose grid, grown by the damage radius, holds the point of the blow.
+    /// Bodies are tried in index order.
+    fn strike<H: Host>(
+        &mut self,
+        host: &mut H,
+        blows: &[Blow],
+        pass: &mut Vec<Damage>,
+        indices: &mut [Option<usize>],
+        settings: &Settings,
+    ) -> Result<(), Failure> {
+        if blows.is_empty() {
+            return Ok(());
+        }
+        let reach = settings.maximum_damage_radius;
+        let within = self.placed(host, true);
+        for blow in blows {
+            self.outcome.stats.impacts += 1;
+            let hit = Hit {
+                world: blow.point,
+                direction: blow.direction,
+                closing_speed: blow.speed,
+            };
+            for &(handle, transform, size) in &within {
+                let local = transform.basis.transposed() * (blow.point - transform.origin);
+                let inside = local.x >= -reach
+                    && local.y >= -reach
+                    && local.z >= -reach
+                    && local.x <= size.x + reach
+                    && local.y <= size.y + reach
+                    && local.z <= size.z + reach;
+                if inside {
+                    self.accumulate(host, pass, indices, handle, &hit, blow.impulse, settings)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Accumulates the damage of the impacts, the blows and the holes, then
+    /// fractures each damaged body.
     fn destroy<H: Host>(
         &mut self,
         host: &mut H,
         impacts: &[Impact],
+        (blows, holes): (&[Blow], &[Hole]),
         settings: &Settings,
     ) -> Result<(), Failure> {
         let mut owners = Owners::default();
@@ -427,6 +598,8 @@ impl Bodies {
                 settings,
             )?;
         }
+        self.strike(host, blows, &mut pass, &mut indices, settings)?;
+        self.carve(host, holes, &mut pass, &mut indices)?;
         pass.sort_by_key(|item| item.body.index);
         for damage in &pass {
             self.fracture(host, damage)?;
@@ -488,12 +661,12 @@ impl Bodies {
             } else {
                 Some(host.change_kind(source, body, kind, &transform, &motion)?)
             };
-            if let Some(stored) = self.table.get_mut(handle) {
-                if let Some(replaced) = replaced {
-                    stored.kind = kind;
-                    stored.rigid = replaced.rigid;
-                    stored.fixed = replaced.fixed;
-                }
+            if let Some(stored) = self.get_mut(handle)
+                && let Some(replaced) = replaced
+            {
+                stored.kind = kind;
+                stored.rigid = replaced.rigid;
+                stored.fixed = replaced.fixed;
                 stored.collider_version = 0;
             }
             host.split(&Split {
@@ -599,7 +772,9 @@ impl Bodies {
     }
 
     /// Makes a body of one group of the kept fracture, and reports the split.
-    /// The piece is never held at its sides, whatever its source was.
+    /// The piece is never held at its sides, whatever its source was. A
+    /// dynamic piece lighter than [`SPIN_MASS_LIMIT`] is set spinning at
+    /// [`SPIN_KICK`] about an axis that follows from the step and its handle.
     fn make_piece<H: Host>(
         &mut self,
         host: &mut H,
@@ -633,6 +808,12 @@ impl Bodies {
             created_step: self.physics_step,
             fragment: true,
         });
+        let spin = if kind == Kind::Dynamic && component.mass < SPIN_MASS_LIMIT {
+            let seed = (self.physics_step << 32) ^ u64::from(handle.index);
+            scattered_axis(seed) * SPIN_KICK
+        } else {
+            Vec3::ZERO
+        };
         let piece = Piece {
             source,
             group,
@@ -640,7 +821,10 @@ impl Bodies {
             kind,
             anchor_below: anchor_below - i32::try_from(component.min[1]).unwrap_or(0),
             transform,
-            motion: *motion,
+            motion: Motion {
+                linear: motion.linear,
+                angular: motion.angular + spin,
+            },
             body: handle,
             created_step: self.physics_step,
         };
@@ -651,7 +835,7 @@ impl Bodies {
                 return Err(failure);
             }
         };
-        if let Some(stored) = self.table.get_mut(handle) {
+        if let Some(stored) = self.get_mut(handle) {
             stored.grid = created.grid;
             stored.rigid = created.rigid;
             stored.fixed = created.fixed;

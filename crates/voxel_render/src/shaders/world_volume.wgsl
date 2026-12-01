@@ -13,6 +13,7 @@ struct VolumePass {
 @group(1) @binding(1) var<storage, read> candidates: array<u32>;
 
 const BUILD_GROUP_SIZE: u32 = 256u;
+const SPLAT_SLICES: u32 = 64u;
 const OCCUPANCY_LEVELS: u32 = 4u;
 
 fn level_extent(level: u32) -> vec3<u32> {
@@ -41,12 +42,11 @@ fn grid_voxel(rec: GridRecord, voxel: vec3<i32>) -> u32 {
     return grid_material(rec, index);
 }
 
-@compute @workgroup_size(256, 1, 1)
-fn build(@builtin(workgroup_id) group_id: vec3<u32>, @builtin(local_invocation_index) local: u32) {
-    let g = group_id.x;
-    if (g >= frame.grid_count) {
-        return;
-    }
+// Writes the id of grid `g` into every cell one of its voxels covers. Each
+// grid is splatted by SPLAT_SLICES workgroups, so that a large grid is
+// written by thousands of threads and not by the 256 of one group; `first` is
+// the first voxel of this thread, and it takes every voxel a stride on.
+fn splat_grid(g: u32, first: u32) {
     let rec = grids[g];
     if (!grid_casts(rec.dissolve)) {
         return;
@@ -55,7 +55,7 @@ fn build(@builtin(workgroup_id) group_id: vec3<u32>, @builtin(local_invocation_i
     let bounds = vec3<i32>(frame.world_dims);
     let half_voxel = 0.5 * frame.voxel_size;
     let extent = half_voxel * (abs(rec.basis_x) + abs(rec.basis_y) + abs(rec.basis_z));
-    for (var index = local; index < total; index += BUILD_GROUP_SIZE) {
+    for (var index = first; index < total; index += BUILD_GROUP_SIZE * SPLAT_SLICES) {
         if (grid_material(rec, index) == 0u) {
             continue;
         }
@@ -81,6 +81,25 @@ fn build(@builtin(workgroup_id) group_id: vec3<u32>, @builtin(local_invocation_i
             }
         }
     }
+}
+
+@compute @workgroup_size(256, 1, 1)
+fn build(@builtin(workgroup_id) group_id: vec3<u32>, @builtin(local_invocation_index) local: u32) {
+    if (group_id.x >= frame.grid_count) {
+        return;
+    }
+    splat_grid(group_id.x, local + BUILD_GROUP_SIZE * group_id.y);
+}
+
+// Splats the candidate grids of a region that was cleared. A grid also
+// writes its cells outside the region, which already hold its id or a higher
+// one, so nothing there changes.
+@compute @workgroup_size(256, 1, 1)
+fn splat(@builtin(workgroup_id) group_id: vec3<u32>, @builtin(local_invocation_index) local: u32) {
+    if (group_id.x >= pass_params.count) {
+        return;
+    }
+    splat_grid(candidates[pass_params.value + group_id.x], local + BUILD_GROUP_SIZE * group_id.y);
 }
 
 @compute @workgroup_size(4, 4, 4)

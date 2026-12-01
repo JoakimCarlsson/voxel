@@ -29,12 +29,20 @@ pub struct Collider {
     pub dims: [u32; 3],
     /// The edge length of a cell in metres.
     pub size: f32,
-    /// The palette id of every cell, x first, then y, then z.
+    /// The palette id of every cell, x first, then y, then z. Empty when
+    /// `changed` names what differs: the host then reads the cells it needs
+    /// from the grid, and a grid of millions of cells is not copied for a
+    /// chip.
     pub ids: Vec<u8>,
     /// Whether each palette id is a solid material.
     pub physical: Vec<bool>,
     /// The physics properties of each palette id.
     pub materials: Vec<ColliderMaterial>,
+    /// The lowest and highest corners of boxes that between them hold every
+    /// cell that differs from the cells the body's colliders were last built
+    /// from, when that is known: the colliders are then rebuilt around the
+    /// boxes instead of from nothing. Empty when it is not known.
+    pub changed: Vec<([u32; 3], [u32; 3])>,
 }
 
 /// A grid as the colliders are built from it.
@@ -71,8 +79,8 @@ pub fn is_debris(view: &GridView<'_>) -> bool {
         && view.cells.iter().filter(|&&id| is_solid(id)).count() <= DEBRIS_MAX_SOLID_CELLS
 }
 
-/// Collects the cells and the materials of a grid.
-pub fn build(view: &GridView<'_>) -> Collider {
+/// Collects the materials of a grid, with the given cells.
+fn describe(view: &GridView<'_>, ids: Vec<u8>, changed: Vec<([u32; 3], [u32; 3])>) -> Collider {
     let dims = view.dims;
     let materials = (0..PALETTE_IDS)
         .map(|id| {
@@ -88,8 +96,21 @@ pub fn build(view: &GridView<'_>) -> Collider {
     Collider {
         dims: [dims.x, dims.y, dims.z],
         size: VOXEL_SIZE_METERS,
-        ids: view.cells.to_vec(),
+        ids,
         physical: (0..PALETTE_IDS).map(|id| is_solid(id as u8)).collect(),
         materials,
+        changed,
     }
+}
+
+/// Collects the cells and the materials of a grid.
+pub fn build(view: &GridView<'_>) -> Collider {
+    describe(view, view.cells.to_vec(), Vec::new())
+}
+
+/// Collects the materials of a grid whose cells differ from the ones its
+/// colliders were built from only inside the boxes of `changed`. The cells
+/// are left out.
+pub fn build_changed(view: &GridView<'_>, changed: Vec<([u32; 3], [u32; 3])>) -> Collider {
+    describe(view, Vec::new(), changed)
 }

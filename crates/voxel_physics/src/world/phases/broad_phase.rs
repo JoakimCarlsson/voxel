@@ -145,6 +145,45 @@ impl world::World {
         }
     }
 
+    /// Brings the contacts of a static body up to date with the cells of its
+    /// voxel shapes that were changed in place: a contact whose rigid shape
+    /// lies near a changed box has its manifold rebuilt by the next
+    /// narrowphase, and the body of that shape is woken when it sleeps, since
+    /// what it rested on may be gone. Every other contact of the body keeps
+    /// its manifold, and every other sleeping body goes on sleeping.
+    pub(crate) fn apply_static_patches(&mut self, handle: StaticHandle) {
+        let body = self.static_bodies.at_mut(handle);
+        if body.patched.is_empty() {
+            return;
+        }
+        let patched = std::mem::take(&mut body.patched);
+        let transform = *body.transform();
+        let reach = self.speculative_distance();
+        let boxes: Vec<Aabb> = patched
+            .iter()
+            .map(|part| box_aabb(&world_pose(&transform, part)).grow(reach))
+            .collect();
+        let slot = handle.index as usize;
+        if slot >= self.contacts.static_edges.len() {
+            return;
+        }
+        for edge in 0..self.contacts.static_edges[slot].len() {
+            let id = (self.contacts.static_edges[slot][edge] >> 1) as usize;
+            let contact = self.contacts.contacts[id];
+            let fat = self.broad_phase.fat_aabb(contact.proxy_a);
+            if !boxes.iter().any(|changed| changed.overlaps(fat)) {
+                continue;
+            }
+            self.contacts.contacts[id].cache.valid = false;
+            for sibling in contact.siblings {
+                if sibling != NULL_LINK {
+                    self.contacts.contacts[sibling as usize].cache.valid = false;
+                }
+            }
+            self.wake_set_of_slot(contact.shape_a.rigid.index);
+        }
+    }
+
     /// Moves the proxies of a kinematic body that left their fat boxes.
     pub(crate) fn move_static_proxies(&mut self, handle: StaticHandle) {
         let speculative = self.speculative_distance();
@@ -194,6 +233,7 @@ impl world::World {
         for position in 0..self.static_bodies.handles().len() {
             let handle = self.static_bodies.handles()[position];
             self.sync_static_proxies(handle);
+            self.apply_static_patches(handle);
             let body = self.static_bodies.at(handle);
             if body.kinematic() && body.simulated() {
                 self.move_static_proxies(handle);

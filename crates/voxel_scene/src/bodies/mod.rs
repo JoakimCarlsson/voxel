@@ -1,6 +1,7 @@
 //! The voxel bodies of a scene and the physics step that keeps them whole: the
 //! table of their state, the collision data of their grids, and the destruction
-//! that turns the step's impacts into damage, breaks and split-off pieces.
+//! that turns the step's impacts and holes into damage, breaks and split-off
+//! pieces.
 //!
 //! The grids, the physics bodies, the entities and the change log stay with
 //! their owners. The [`Bodies`] table decides what each step does to them, in
@@ -18,8 +19,8 @@ use crate::runtime::Failure;
 
 pub use colliders::{Collider, ColliderMaterial, GridView, build as build_colliders};
 pub use destruction::{
-    Break, Component, FailedCell, Group, Impact, ImpactParams, Motion, Piece, Pose, Replaced,
-    Settings, ShapeRef, Split, Stats, Summary,
+    Blow, Break, Component, FailedCell, Group, Hole, Impact, ImpactParams, Motion, Piece, Pose,
+    Replaced, Settings, ShapeRef, Split, Stats, Summary,
 };
 
 /// A profiler zone open until it is dropped.
@@ -101,8 +102,25 @@ pub trait Host {
     ) -> Result<(), Failure>;
     /// The destruction settings.
     fn settings(&mut self) -> Settings;
-    /// The impacts of the step that just ran.
-    fn impacts(&mut self) -> Vec<Impact>;
+    /// The impacts of the step that just ran whose closing speed is at least
+    /// `minimum_closing_speed`, in the order the step recorded them.
+    fn impacts(&mut self, minimum_closing_speed: f32) -> Vec<Impact>;
+    /// Takes the blows struck since the last call, in the order they were
+    /// struck.
+    fn take_blows(&mut self) -> Vec<Blow>;
+    /// Takes the holes carved since the last call, in the order they were
+    /// carved.
+    fn take_holes(&mut self) -> Vec<Hole>;
+    /// A number that changes whenever the component an entity holds or the
+    /// owner of a component is set to another value or cleared.
+    fn link_revision(&mut self) -> u64;
+    /// Appends the grids whose cells may have changed since the last call,
+    /// each at least once.
+    fn take_edited_grids(&mut self, grids: &mut Vec<Handle>);
+    /// The corners of boxes that between them hold every cell of a grid
+    /// written since it had the content version `version`; none when that is
+    /// not known and every cell must be taken as changed.
+    fn cells_changed_since(&mut self, grid: Handle, version: u64) -> Vec<([u32; 3], [u32; 3])>;
     /// The length of a physics step in seconds.
     fn fixed_step_seconds(&mut self) -> f32;
     /// The pose and velocities of a body's physics body.
@@ -121,6 +139,16 @@ pub trait Host {
         point: Vec3,
         impulse: f32,
         params: &ImpactParams,
+    ) -> Result<(), Failure>;
+    /// Carves a hole out of the grid of a stress field, which is made for the
+    /// grid when the slot is the next one. `pose` is the pose of the body
+    /// that owns the grid.
+    fn add_hole(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+        pose: &Transform,
+        hole: &Hole,
     ) -> Result<(), Failure>;
     /// Finds what the stress of a field breaks, keeping the fracture; none when
     /// nothing fails. A group is anchored by a cell at or below the layer
@@ -169,10 +197,25 @@ pub struct Bodies {
     table: SlotMap<Body>,
     /// Bumped when a body is added or removed.
     revision: u64,
+    /// Bumped when a body is added, removed or handed out to be changed.
+    mutations: u64,
     /// The physics steps taken.
     physics_step: u64,
     /// The scratch list of bodies in index order.
     ordered: Vec<Handle>,
+    /// The bodies whose colliders may be out of date: those added or handed
+    /// out to be changed since the colliders were last synchronised.
+    unchecked: Vec<Handle>,
+    /// The scratch list of the grids the host reports as edited.
+    edited: Vec<Handle>,
+    /// The body of each grid by grid index, as of `grid_bodies_at`.
+    grid_bodies: Vec<Handle>,
+    /// The value of `mutations` the grid lookup was built at, plus one; zero
+    /// before it is first built.
+    grid_bodies_at: u64,
+    /// The values of `mutations` and of the host's link revision the owners
+    /// were last synchronised at.
+    owners_at: Option<(u64, u64)>,
     /// What the latest destruction pass did.
     outcome: Outcome,
 }
@@ -195,7 +238,10 @@ impl Bodies {
     /// Adds a body and returns its handle.
     pub fn insert(&mut self, body: Body) -> Handle {
         self.revision += 1;
-        self.table.insert(body)
+        self.mutations += 1;
+        let handle = self.table.insert(body);
+        self.unchecked.push(handle);
+        handle
     }
 
     /// Removes a body and returns its state.
@@ -203,6 +249,7 @@ impl Bodies {
         let removed = self.table.remove(handle);
         if removed.is_some() {
             self.revision += 1;
+            self.mutations += 1;
         }
         removed
     }
@@ -212,9 +259,13 @@ impl Bodies {
         self.table.get(handle)
     }
 
-    /// The state of a body, mutably.
+    /// The state of a body, mutably. The next step takes the body as changed:
+    /// it checks its colliders and re-establishes the owners.
     pub fn get_mut(&mut self, handle: Handle) -> Option<&mut Body> {
-        self.table.get_mut(handle)
+        let body = self.table.get_mut(handle)?;
+        self.mutations += 1;
+        self.unchecked.push(handle);
+        Some(body)
     }
 
     /// Whether a handle names a body.
@@ -243,20 +294,68 @@ impl Bodies {
     }
 
     /// Re-establishes the owner entity and component handles of every body.
-    fn synchronize_owners<H: Host>(&self, host: &mut H) {
+    ///
+    /// What it writes follows from the table and from the host's component
+    /// links alone, so it is skipped while neither has changed since it last
+    /// ran: a scene of bodies at rest pays nothing for it.
+    fn synchronize_owners<H: Host>(&mut self, host: &mut H) {
+        if self.owners_at == Some((self.mutations, host.link_revision())) {
+            return;
+        }
         for &handle in self.table.handles() {
             if let Some(body) = self.table.get(handle) {
                 host.sync_owner(handle, body);
             }
         }
+        self.owners_at = Some((self.mutations, host.link_revision()));
+    }
+
+    /// Brings the lookup of the body of each grid up to date with the table.
+    fn map_grids(&mut self) {
+        if self.grid_bodies_at == self.mutations + 1 {
+            return;
+        }
+        self.grid_bodies.clear();
+        for &handle in self.table.handles() {
+            let Some(body) = self.table.get(handle).filter(|body| body.grid.is_valid()) else {
+                continue;
+            };
+            let index = body.grid.index as usize;
+            if self.grid_bodies.len() <= index {
+                self.grid_bodies.resize(index + 1, Handle::default());
+            }
+            self.grid_bodies[index] = handle;
+        }
+        self.grid_bodies_at = self.mutations + 1;
     }
 
     /// Rebuilds the colliders of every body whose grid changed since they were
     /// last built, in index order.
+    ///
+    /// Only the bodies that can have changed are looked at: those added or
+    /// handed out to be changed, and those whose grid the host reports as
+    /// edited. A body at rest whose grid nobody touched costs nothing.
     fn synchronize_colliders<H: Host>(&mut self, host: &mut H) -> Result<(), Failure> {
+        self.edited.clear();
+        host.take_edited_grids(&mut self.edited);
+        if !self.edited.is_empty() {
+            self.map_grids();
+            for grid in &self.edited {
+                let body = self
+                    .grid_bodies
+                    .get(grid.index as usize)
+                    .copied()
+                    .unwrap_or_default();
+                if self.table.get(body).is_some_and(|body| body.grid == *grid) {
+                    self.unchecked.push(body);
+                }
+            }
+        }
         self.ordered.clear();
-        self.ordered.extend_from_slice(self.table.handles());
-        self.ordered.sort_by_key(|handle| handle.index);
+        self.ordered.append(&mut self.unchecked);
+        self.ordered
+            .sort_unstable_by_key(|handle| (handle.index, handle.generation));
+        self.ordered.dedup();
         for position in 0..self.ordered.len() {
             let Some(&handle) = self.ordered.get(position) else {
                 continue;
@@ -264,18 +363,44 @@ impl Bodies {
             let Some(&body) = self.table.get(handle) else {
                 continue;
             };
-            let Some(view) = host.grid_view(body.grid) else {
-                return Err(Failure { message: None });
+            let changed = if body.collider_version == 0 {
+                Vec::new()
+            } else {
+                host.cells_changed_since(body.grid, body.collider_version)
             };
-            let version = view.version;
-            if body.collider_version == version {
-                continue;
-            }
-            let collider = colliders::build(&view);
-            let debris = body.fragment && colliders::is_debris(&view);
-            host.set_colliders(&body, collider, debris)?;
-            if let Some(stored) = self.table.get_mut(handle) {
-                stored.collider_version = version;
+            let built = host
+                .grid_view(body.grid)
+                .ok_or(Failure { message: None })
+                .map(|view| {
+                    let version = view.version;
+                    if body.collider_version == version {
+                        return None;
+                    }
+                    let collider = if changed.is_empty() {
+                        colliders::build(&view)
+                    } else {
+                        colliders::build_changed(&view, changed)
+                    };
+                    let debris = body.fragment && colliders::is_debris(&view);
+                    Some((version, collider, debris))
+                })
+                .and_then(|built| match built {
+                    Some((version, collider, debris)) => host
+                        .set_colliders(&body, collider, debris)
+                        .map(|()| Some(version)),
+                    None => Ok(None),
+                });
+            match built {
+                Ok(Some(version)) => {
+                    if let Some(stored) = self.table.get_mut(handle) {
+                        stored.collider_version = version;
+                    }
+                }
+                Ok(None) => {}
+                Err(failure) => {
+                    self.unchecked.extend_from_slice(&self.ordered[position..]);
+                    return Err(failure);
+                }
             }
         }
         Ok(())

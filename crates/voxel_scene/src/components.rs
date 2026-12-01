@@ -132,6 +132,9 @@ pub struct Components {
     revision: u64,
     /// The generated entities named so far.
     generated: u64,
+    /// Bumped when the component an entity holds or the owner of a component
+    /// is set to another value or cleared.
+    links: u64,
 }
 
 impl Components {
@@ -150,12 +153,14 @@ impl Components {
             generation: entity.generation,
             handles: [Handle::default(); KINDS],
         };
+        self.links += 1;
     }
 
     /// Stops tracking an entity; stale handles are ignored.
     pub fn remove_entity(&mut self, entity: Handle) {
         if self.is_tracked(entity) {
             self.slots[entity.index as usize] = Slot::default();
+            self.links += 1;
         }
     }
 
@@ -185,8 +190,11 @@ impl Components {
         if !self.is_tracked(entity) {
             return false;
         }
-        if let Some(slot) = self.slots.get_mut(entity.index as usize) {
+        if let Some(slot) = self.slots.get_mut(entity.index as usize)
+            && slot.handles[kind as usize] != component
+        {
             slot.handles[kind as usize] = component;
+            self.links += 1;
         }
         true
     }
@@ -215,10 +223,14 @@ impl Components {
         if list.len() <= index {
             list.resize(index + 1, Owner::default());
         }
-        list[index] = Owner {
+        let entry = Owner {
             generation: component.generation,
             entity: owner,
         };
+        if list[index].generation != entry.generation || list[index].entity != entry.entity {
+            list[index] = entry;
+            self.links += 1;
+        }
     }
 
     /// Forgets the owner of a component; stale handles are ignored.
@@ -227,6 +239,7 @@ impl Components {
             && entry.generation == component.generation
         {
             *entry = Owner::default();
+            self.links += 1;
         }
     }
 
@@ -275,6 +288,12 @@ impl Components {
         self.revision
     }
 
+    /// A number that changes whenever the component an entity holds or the
+    /// owner of a component is set to another value or cleared.
+    pub const fn links(&self) -> u64 {
+        self.links
+    }
+
     /// The next number for naming a generated entity.
     pub fn next_name(&mut self) -> u64 {
         self.generated += 1;
@@ -284,10 +303,11 @@ impl Components {
 
 impl Components {
     /// Records the latest pose of a rigid body; the first record sets the
-    /// previous pose equal to the current one.
-    pub fn record_pose(&mut self, body: Handle, position: Vec3, rotation: Quat) {
+    /// previous pose equal to the current one. Returns whether the body moved:
+    /// whether its two latest poses now differ.
+    pub fn record_pose(&mut self, body: Handle, position: Vec3, rotation: Quat) -> bool {
         if !body.is_valid() {
-            return;
+            return false;
         }
         let index = body.index as usize;
         if self.poses.len() <= index {
@@ -301,10 +321,23 @@ impl Components {
                 current: (position, rotation),
                 recorded: true,
             };
-            return;
+            return false;
         }
         entry.previous = entry.current;
         entry.current = (position, rotation);
+        entry.previous != entry.current
+    }
+
+    /// Whether the two latest poses of a rigid body differ, so that the pose
+    /// between them depends on the fraction asked for; false when no pose is
+    /// recorded.
+    pub fn pose_moved(&self, body: Handle) -> bool {
+        self.poses
+            .get(body.index as usize)
+            .filter(|entry| {
+                body.is_valid() && entry.recorded && entry.generation == body.generation
+            })
+            .is_some_and(|entry| entry.previous != entry.current)
     }
 
     /// Forgets the poses of a rigid body; stale handles are ignored.

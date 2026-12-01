@@ -1,8 +1,28 @@
-//! Stress that impacts leave in the cells of a grid.
+//! What a step does to the cells of a grid before any of them is taken out:
+//! the stress impacts leave, and the cells holes carve.
+//!
+//! Both break a ragged ball out of the grid rather than a smooth one: the
+//! distance of a cell from the middle is warped by a fixed wobble of its
+//! direction and its place, so an edge looks rough and is the same every
+//! time. The cells within [`RIM_METERS`] of the edge are pulverised, and only
+//! what lies deeper comes away as debris.
 
-use voxel_math::{Transform, Vec3, select_max};
+use std::collections::HashMap;
 
+use voxel_math::{Transform, Vec3, select_max, select_min};
+
+use crate::bands::{material_hardness, material_type};
 use crate::grid::{Coord, Grid, VOXEL_SIZE_METERS};
+
+/// Metres from the edge of what breaks within which a cell is pulverised
+/// instead of coming away as debris.
+pub const RIM_METERS: f32 = 0.185;
+
+/// The widest a hole may be, in metres from its middle.
+pub const MAXIMUM_HOLE_RADIUS: f32 = 5.0;
+
+/// The most the wobble stretches a distance by, as a share of it.
+const WOBBLE: f32 = 0.2 / 0.75;
 
 /// How an impact spreads over a grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,96 +36,651 @@ pub struct ImpactParams {
     pub fixed_step_seconds: f32,
 }
 
-/// The stress accumulated in every cell of one grid during a step.
-#[derive(Clone, Debug)]
-pub struct Damage {
-    /// One stress value per cell, in grid order.
-    stress: Vec<f32>,
-    /// The corners of the box around every cell that took stress, once one
-    /// did.
-    touched: Option<(Coord, Coord)>,
+/// A hole to carve out of the grids it reaches: a ragged ball that removes
+/// soft materials throughout, harder ones only nearer its middle and the
+/// hardest nowhere. [`crate::material_hardness`] gives the class of a
+/// material.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct Hole {
+    /// The middle of the hole in world space.
+    pub point: Vec3,
+    /// Metres from the middle within which materials of class 0 are removed;
+    /// at most [`MAXIMUM_HOLE_RADIUS`].
+    pub soft_radius: f32,
+    /// Metres within which materials of class 1 are removed as well; at most
+    /// the soft radius.
+    pub medium_radius: f32,
+    /// Metres within which materials of class 2 are removed as well; at most
+    /// the medium radius.
+    pub hard_radius: f32,
 }
 
-impl Damage {
-    /// Creates an empty field for a grid.
-    pub fn new(grid: &Grid) -> Self {
-        Self {
-            stress: vec![0.0; grid.cells().len()],
-            touched: None,
+impl Hole {
+    /// The radii brought into order: none negative, the soft one at most
+    /// [`MAXIMUM_HOLE_RADIUS`], and each harder one at most the one before.
+    fn radii(&self) -> [f32; 3] {
+        let soft = self.soft_radius.clamp(0.0, MAXIMUM_HOLE_RADIUS);
+        let medium = self.medium_radius.clamp(0.0, soft);
+        let hard = self.hard_radius.clamp(0.0, medium);
+        [soft, medium, hard]
+    }
+}
+
+/// What a hole did to a cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Carved {
+    /// No hole removed the cell.
+    No,
+    /// A hole removed the cell and pulverised it.
+    Dust,
+    /// A hole removed the cell, which comes away as debris.
+    Debris,
+}
+
+/// What a step did to one cell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Mark {
+    /// The stress the impacts left in the cell.
+    pub(crate) stress: f32,
+    /// The stress the impacts would have left had each been
+    /// [`RIM_METERS`] further away: a cell that fails under it lies deeper
+    /// than the rim.
+    pub(crate) core: f32,
+    /// What the holes did to the cell.
+    pub(crate) carved: Carved,
+}
+
+/// One impact on a grid, kept until the stress it leaves is asked for.
+#[derive(Clone, Copy, Debug)]
+struct Impact {
+    /// Where it struck, in the frame of the grid.
+    local: Vec3,
+    /// The stress it leaves in a cell at its very point, which no cell
+    /// exceeds.
+    peak: f32,
+    /// The distance beyond which a cell takes no stress.
+    radius: f32,
+    /// The distance over which stress falls to a quarter.
+    falloff: f32,
+}
+
+/// The stress and the holes of one grid during a step.
+///
+/// A hole lists the cells it removes when it is added. An impact is only
+/// noted: most impacts of a step are too weak to break anything, and the
+/// stress of the impacts is worked out, cell by cell, only when the peaks of
+/// them all together reach the strength of the weakest material of the
+/// grid. A field therefore costs the cells its holes reached and, when
+/// something can break, the cells its impacts reached, however large the
+/// grid is and however far apart the impacts land.
+#[derive(Clone, Debug)]
+pub struct Damage {
+    /// The cells the holes removed, by key, with what became of each: hole
+    /// after hole, the cells of one hole in grid order. A cell two holes
+    /// reached is listed twice, and is as the first has it.
+    carved: Vec<(u32, Carved)>,
+    /// How many holes listed cells.
+    holes: u32,
+    /// The impacts.
+    impacts: Vec<Impact>,
+    /// The sum of the peaks of the impacts, which the stress of no cell
+    /// exceeds.
+    peak: f32,
+}
+
+/// The key of a cell: its coordinates packed so that keys are in grid order,
+/// x fastest, then y, then z. An axis of a grid has at most 512 cells.
+const fn key(coord: Coord) -> u32 {
+    (coord.z << 20) | (coord.y << 10) | coord.x
+}
+
+/// The cell of a key.
+const fn cell(key: u32) -> Coord {
+    Coord {
+        x: key & 1023,
+        y: (key >> 10) & 1023,
+        z: key >> 20,
+    }
+}
+
+/// A wave of the shape of a sine, of period one and height one, within a
+/// thousandth of it: `wave(x)` is about `sin(2 * PI * x)`.
+///
+/// It is two parabolas, with no call into a mathematics library, so it costs
+/// a few multiplications and gives the same bits on every machine. The
+/// ragged edge needs a wobble, not a true sine.
+fn wave(turns: f32) -> f32 {
+    let nearest = (turns + 0.5_f32.copysign(turns)) as i32 as f32;
+    let within = turns - nearest;
+    let rough = 8.0 * within - 16.0 * within * within.abs();
+    0.225 * (rough * rough.abs() - rough) + rough
+}
+
+/// One over a full turn in radians.
+const PER_TURN: f32 = 1.0 / std::f32::consts::TAU;
+
+/// The distance of a cell from the middle of what breaks, warped so that the
+/// edge is ragged. `offset` is the way from the middle to the cell in cells.
+///
+/// The direction of the cell stretches or shrinks the distance by up to
+/// [`WOBBLE`] in broad lobes, and the place of the cell moves it by a few
+/// centimetres from one cell to the next. Neither is random, so the same hit
+/// leaves the same edge.
+pub(crate) fn ragged_distance(offset: Vec3) -> f32 {
+    let length = offset.length();
+    if length <= 0.0 {
+        return 0.0;
+    }
+    let toward = offset * (PER_TURN / length);
+    let rise = wave(toward.y * 4.0 + 0.25);
+    let broad = wave(toward.x * 3.0) * rise * wave(toward.z * 2.5);
+    let fine = wave(toward.x * 9.0) * rise * wave(toward.z * 7.0);
+    let scale = 1.0 + (0.1 * broad + 0.1 * fine.signum() * fine.abs().sqrt()) / 0.75;
+    let grain = wave((offset.x * 0.65 + offset.y * 0.81 + offset.z * 1.49) * PER_TURN);
+    let inset = (grain * 0.49 + 0.5).sqrt() * 0.05;
+    select_max(length * VOXEL_SIZE_METERS + 0.035 - inset, 0.0) / scale
+}
+
+/// The first and last cell along one axis of a ball of `reach` metres about
+/// `center`, in a grid of `extent` cells along that axis; the first is above
+/// the last when the ball misses the grid.
+fn span(center: f32, reach: f32, extent: u32) -> (i32, i32) {
+    let size = VOXEL_SIZE_METERS;
+    let low = ((center - reach) / size).floor() as i32;
+    let high = ((center + reach) / size).floor() as i32;
+    (low.max(0), high.min(extent as i32 - 1))
+}
+
+/// The first and last cell on every axis of a box of cells.
+type Bounds = ([i32; 3], [i32; 3]);
+
+/// The first and last cell on every axis of the box an impact can reach in a
+/// grid; none when it misses the grid.
+fn reach_of(grid: &Grid, impact: &Impact) -> Option<Bounds> {
+    let dims = grid.dims();
+    let reach = impact.radius * (1.0 + WOBBLE) + VOXEL_SIZE_METERS;
+    let (min_x, max_x) = span(impact.local.x, reach, dims.x);
+    let (min_y, max_y) = span(impact.local.y, reach, dims.y);
+    let (min_z, max_z) = span(impact.local.z, reach, dims.z);
+    (min_x <= max_x && min_y <= max_y && min_z <= max_z)
+        .then_some(([min_x, min_y, min_z], [max_x, max_y, max_z]))
+}
+
+impl Impact {
+    /// The stress the impact leaves in a cell at a ragged distance.
+    fn stress_at(&self, distance: f32) -> f32 {
+        if distance > self.radius {
+            return 0.0;
+        }
+        let ratio = distance / self.falloff;
+        self.peak / (1.0 + ratio * ratio)
+    }
+
+    /// The most stress the impact can leave in a cell whose centre is
+    /// `cells` cells from it, whatever its direction: the stress at the least
+    /// ragged distance such a cell can have.
+    fn most_stress(&self, cells: f32) -> f32 {
+        let nearest = select_max(cells * VOXEL_SIZE_METERS - 0.015, 0.0) / (1.0 + WOBBLE);
+        self.stress_at(nearest)
+    }
+}
+
+/// Hands `visit` every breakable solid cell of `bounds` whose centre is near
+/// enough to an impact to take stress from it, in grid order, with the
+/// strength of its material and the way from the impact to it in cells.
+fn reached(
+    grid: &Grid,
+    impact: &Impact,
+    (low, high): Bounds,
+    visit: &mut impl FnMut(Coord, f32, Vec3),
+) {
+    let size = VOXEL_SIZE_METERS;
+    let local = impact.local;
+    let furthest = (impact.radius * (1.0 + WOBBLE) + 0.015) / size;
+    let furthest_squared = furthest * furthest;
+    let cells = grid.cells();
+    let palette = grid.palette();
+    for z in low[2]..=high[2] {
+        for y in low[1]..=high[1] {
+            for x in low[0]..=high[0] {
+                let coord = Coord {
+                    x: x as u32,
+                    y: y as u32,
+                    z: z as u32,
+                };
+                let material = cells.get(grid.index_of(coord)).copied().unwrap_or(0);
+                if material == 0 {
+                    continue;
+                }
+                let offset = Vec3::new(
+                    (x as f32 + 0.5) * size - local.x,
+                    (y as f32 + 0.5) * size - local.y,
+                    (z as f32 + 0.5) * size - local.z,
+                ) / size;
+                if offset.dot(offset) > furthest_squared {
+                    continue;
+                }
+                let strength = palette
+                    .get(usize::from(material))
+                    .map_or(f32::INFINITY, |entry| entry.strength);
+                if strength.is_finite() {
+                    visit(coord, strength, offset);
+                }
+            }
         }
     }
+}
 
-    /// The stress of every cell, in grid order.
-    pub fn stress(&self) -> &[f32] {
-        &self.stress
-    }
+/// Most cells of the box around the impacts of a group for which their
+/// stress is summed in a buffer of the box; a wider box is summed by cell
+/// key.
+const DENSE_CELLS: usize = 1 << 16;
 
-    /// The lowest and highest corner of the box around every cell that took
-    /// stress; `None` while none has.
-    pub const fn touched(&self) -> Option<(Coord, Coord)> {
-        self.touched
-    }
+/// Most impacts of a field that are told apart into groups; more are taken
+/// as one group.
+const GROUPED_IMPACTS: usize = 256;
 
-    /// Widens the touched box to hold a cell.
-    fn touch(&mut self, coord: Coord) {
-        let (low, high) = self.touched.unwrap_or((coord, coord));
-        self.touched = Some((
-            Coord {
-                x: low.x.min(coord.x),
-                y: low.y.min(coord.y),
-                z: low.z.min(coord.z),
-            },
-            Coord {
-                x: high.x.max(coord.x),
-                y: high.y.max(coord.y),
-                z: high.z.max(coord.z),
-            },
-        ));
-    }
+/// How much above the stress a cell can take at most its bound is held, so
+/// that rounding never drops a cell that fails.
+const BOUND_SLACK: f32 = 1.001;
 
-    /// Adds the stress of one impact to the solid cells near it.
-    ///
-    /// `body` is the pose of the body that owns the grid and `point` the impact
-    /// in world space.
-    pub fn add_impact(
-        &mut self,
-        grid: &Grid,
-        body: &Transform,
-        point: Vec3,
-        impulse: f32,
-        params: &ImpactParams,
-    ) {
-        let local = body.basis.transposed().apply(point - body.origin);
-        let size = VOXEL_SIZE_METERS;
-        let radius = params.radius;
-        let dims = grid.dims();
-        let low = |center: f32| ((center - radius) / size).floor() as i32;
-        let high = |center: f32, extent: u32| {
-            (((center + radius) / size).floor() as i32).min(extent as i32 - 1)
-        };
-        let (min_x, min_y, min_z) = (
-            low(local.x).max(0),
-            low(local.y).max(0),
-            low(local.z).max(0),
+/// What the impacts of a group leave in one cell of their box.
+#[derive(Clone, Copy, Default)]
+struct Sum {
+    /// The most stress the impacts can leave in the cell together.
+    bound: f32,
+    /// The stress they leave.
+    stress: f32,
+    /// The stress they would leave from [`RIM_METERS`] further away.
+    core: f32,
+}
+
+/// Appends to `found` the cells that can fail under the impacts of a group,
+/// by key in ascending order, each with its stress and its stress from
+/// [`RIM_METERS`] further away. The impacts of a group reach no cell an
+/// impact outside it reaches.
+///
+/// The boxes of the group are those [`narrowed`] left.
+///
+/// The ragged distance of a cell costs several sines, so it is worked out
+/// only for the cells whose stress could reach the strength of their
+/// material: the most stress every impact can leave in each cell is summed
+/// first, from the plain distance, and a cell that this bound says cannot
+/// fail is left out.
+fn group_stress(grid: &Grid, group: &[(Impact, Bounds)], found: &mut Vec<(u32, f32, f32)>) {
+    let Some((low, high)) =
+        group
+            .iter()
+            .map(|&(_, bounds)| bounds)
+            .reduce(|(low, high), (first, last)| {
+                (
+                    [0, 1, 2].map(|axis| low[axis].min(first[axis])),
+                    [0, 1, 2].map(|axis| high[axis].max(last[axis])),
+                )
+            })
+    else {
+        return;
+    };
+    let extent = [0, 1, 2].map(|axis| (high[axis] - low[axis] + 1) as usize);
+    if extent[0] * extent[1] * extent[2] > DENSE_CELLS {
+        let mut sums: HashMap<u32, (f32, f32)> = HashMap::new();
+        for &(impact, bounds) in group {
+            reached(grid, &impact, bounds, &mut |coord, _, offset| {
+                let distance = ragged_distance(offset);
+                if distance <= impact.radius {
+                    let sum = sums.entry(key(coord)).or_insert((0.0, 0.0));
+                    sum.0 += impact.stress_at(distance);
+                    sum.1 += impact.stress_at(distance + RIM_METERS);
+                }
+            });
+        }
+        let from = found.len();
+        found.extend(
+            sums.into_iter()
+                .map(|(key, (stress, core))| (key, stress, core)),
         );
-        let (max_x, max_y, max_z) = (
-            high(local.x, dims.x),
-            high(local.y, dims.y),
-            high(local.z, dims.z),
-        );
-        let force = impulse / params.fixed_step_seconds;
-        let base_stress = force / (size * size);
-        let falloff = select_max(params.falloff_radius, size * 0.5);
-        for z in min_z..=max_z {
-            for y in min_y..=max_y {
-                for x in min_x..=max_x {
+        found[from..].sort_unstable_by_key(|&(key, _, _)| key);
+        return;
+    }
+    let mut sums = vec![Sum::default(); extent[0] * extent[1] * extent[2]];
+    let place = |coord: Coord| {
+        (coord.x as usize - low[0] as usize)
+            + extent[0]
+                * ((coord.y as usize - low[1] as usize)
+                    + extent[1] * (coord.z as usize - low[2] as usize))
+    };
+    for &(impact, bounds) in group {
+        reached(grid, &impact, bounds, &mut |coord, _, offset| {
+            if let Some(sum) = sums.get_mut(place(coord)) {
+                sum.bound += impact.most_stress(offset.length());
+            }
+        });
+    }
+    for &(impact, bounds) in group {
+        reached(grid, &impact, bounds, &mut |coord, strength, offset| {
+            let Some(sum) = sums
+                .get_mut(place(coord))
+                .filter(|sum| sum.bound * BOUND_SLACK >= strength)
+            else {
+                return;
+            };
+            let distance = ragged_distance(offset);
+            if distance <= impact.radius {
+                sum.stress += impact.stress_at(distance);
+                sum.core += impact.stress_at(distance + RIM_METERS);
+            }
+        });
+    }
+    let mut sum = sums.iter();
+    for z in low[2]..=high[2] {
+        for y in low[1]..=high[1] {
+            for x in low[0]..=high[0] {
+                if let Some(sum) = sum.next()
+                    && sum.stress > 0.0
+                {
                     let coord = Coord {
                         x: x as u32,
                         y: y as u32,
                         z: z as u32,
                     };
-                    let index = grid.index_of(coord);
-                    if grid.cells().get(index).copied().unwrap_or(0) == 0 {
+                    found.push((key(coord), sum.stress, sum.core));
+                }
+            }
+        }
+    }
+}
+
+/// Narrows the boxes of the impacts of a group to the cells that can fail.
+///
+/// The impacts together leave at most `peak` in a cell, and less the
+/// further the cell is from all of them: beyond a distance that follows
+/// from `peak` and `weakest`, the strength of the weakest material, no cell
+/// fails. Each box is cut down to the box around the cells within that
+/// distance of some impact of the group, and an impact whose box holds none
+/// of them is left out. A hit that barely breaks anything then costs the few
+/// cells beside it, not every cell within its radius.
+fn narrowed(
+    grid: &Grid,
+    group: &[(Impact, Bounds)],
+    peak: f32,
+    weakest: f32,
+) -> Vec<(Impact, Bounds)> {
+    let dims = grid.dims();
+    let falloff = group
+        .iter()
+        .fold(0.0_f32, |most, (impact, _)| most.max(impact.falloff));
+    let ratio = select_max(peak * BOUND_SLACK / weakest - 1.0, 0.0);
+    let failing = falloff * ratio.sqrt();
+    let near = group
+        .iter()
+        .filter_map(|(impact, _)| {
+            let reach =
+                select_min(failing, impact.radius) * (1.0 + WOBBLE) + 0.015 + VOXEL_SIZE_METERS;
+            let (min_x, max_x) = span(impact.local.x, reach, dims.x);
+            let (min_y, max_y) = span(impact.local.y, reach, dims.y);
+            let (min_z, max_z) = span(impact.local.z, reach, dims.z);
+            (min_x <= max_x && min_y <= max_y && min_z <= max_z)
+                .then_some(([min_x, min_y, min_z], [max_x, max_y, max_z]))
+        })
+        .reduce(|(low, high): Bounds, (first, last)| {
+            (
+                [0, 1, 2].map(|axis| low[axis].min(first[axis])),
+                [0, 1, 2].map(|axis| high[axis].max(last[axis])),
+            )
+        });
+    let Some((low, high)) = near else {
+        return Vec::new();
+    };
+    group
+        .iter()
+        .filter_map(|&(impact, (first, last))| {
+            let cut: Bounds = (
+                [0, 1, 2].map(|axis| low[axis].max(first[axis])),
+                [0, 1, 2].map(|axis| high[axis].min(last[axis])),
+            );
+            (0..3)
+                .all(|axis| cut.0[axis] <= cut.1[axis])
+                .then_some((impact, cut))
+        })
+        .collect()
+}
+
+/// Whether two boxes of cells share a cell.
+fn overlap((low, high): Bounds, (first, last): Bounds) -> bool {
+    (0..3).all(|axis| low[axis] <= last[axis] && first[axis] <= high[axis])
+}
+
+impl Damage {
+    /// Creates an empty field for a grid.
+    pub fn new(_grid: &Grid) -> Self {
+        Self {
+            carved: Vec::new(),
+            holes: 0,
+            impacts: Vec::new(),
+            peak: 0.0,
+        }
+    }
+
+    /// The impacts that reach the grid, each with the box it reaches, in
+    /// groups: two impacts whose boxes share a cell are in one group, so no
+    /// cell takes stress from two groups. The groups are in the order of
+    /// their first impacts and the impacts of a group in the order they were
+    /// added. More than [`GROUPED_IMPACTS`] impacts are one group.
+    fn groups(&self, grid: &Grid) -> Vec<Vec<(Impact, Bounds)>> {
+        let reaching: Vec<(Impact, Bounds)> = self
+            .impacts
+            .iter()
+            .filter_map(|impact| reach_of(grid, impact).map(|bounds| (*impact, bounds)))
+            .collect();
+        if reaching.len() > GROUPED_IMPACTS {
+            return vec![reaching];
+        }
+        let mut first: Vec<usize> = (0..reaching.len()).collect();
+        for later in 1..reaching.len() {
+            for earlier in 0..later {
+                if !overlap(reaching[earlier].1, reaching[later].1) {
+                    continue;
+                }
+                let (from, to) = (first[later], first[earlier]);
+                if from != to {
+                    let (from, to) = (from.max(to), from.min(to));
+                    for slot in &mut first {
+                        if *slot == from {
+                            *slot = to;
+                        }
+                    }
+                }
+            }
+        }
+        let mut groups: Vec<Vec<(Impact, Bounds)>> = Vec::new();
+        let mut group_of = vec![usize::MAX; reaching.len()];
+        for (index, &entry) in reaching.iter().enumerate() {
+            let lead = first[index];
+            if group_of[lead] == usize::MAX {
+                group_of[lead] = groups.len();
+                groups.push(Vec::new());
+            }
+            groups[group_of[lead]].push(entry);
+        }
+        groups
+    }
+
+    /// The cells that can fail under the impacts, by key in ascending order,
+    /// each with its stress and its stress from [`RIM_METERS`] further away.
+    ///
+    /// A group of impacts whose peaks together stay below the strength of the
+    /// weakest material the grid may hold is left out: no cell can fail
+    /// under it.
+    fn stressed(&self, grid: &Grid) -> Vec<(u32, f32, f32)> {
+        let weakest = grid.weakest_strength();
+        if self.impacts.is_empty() || self.peak < weakest {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        let mut groups = 0;
+        for group in self.groups(grid) {
+            let peak: f32 = group
+                .iter()
+                .map(|(impact, _)| select_max(impact.peak, 0.0))
+                .sum();
+            if peak * BOUND_SLACK >= weakest {
+                group_stress(grid, &narrowed(grid, &group, peak, weakest), &mut found);
+                groups += 1;
+            }
+        }
+        if groups > 1 {
+            found.sort_unstable_by_key(|&(key, _, _)| key);
+        }
+        found
+    }
+
+    /// Every cell of `grid` a hole removed or an impact stressed, with its
+    /// mark, in grid order: x fastest, then y, then z. `grid` is the grid
+    /// the impacts and holes were added for.
+    ///
+    /// The stress of the impacts is left out, and no cell is marked for it,
+    /// when the peaks of all the impacts together stay below the strength of
+    /// the weakest material the grid may hold: no cell can then fail under
+    /// it.
+    pub(crate) fn marked(&self, grid: &Grid) -> Vec<(Coord, Mark)> {
+        let stressed = self.stressed(grid);
+        let mut ordered;
+        let carved = if self.holes > 1 {
+            ordered = self.carved.clone();
+            ordered.sort_by_key(|&(key, _)| key);
+            ordered.dedup_by_key(|entry| entry.0);
+            ordered.as_slice()
+        } else {
+            self.carved.as_slice()
+        };
+        let mut marks = Vec::with_capacity(carved.len() + stressed.len());
+        let (mut hole, mut hit) = (carved.iter().peekable(), stressed.iter().peekable());
+        loop {
+            let next = match (hole.peek(), hit.peek()) {
+                (Some(&&(carved_key, _)), Some(&&(key, _, _))) => carved_key.min(key),
+                (Some(&&(key, _)), None) | (None, Some(&&(key, _, _))) => key,
+                (None, None) => break,
+            };
+            let mut mark = Mark {
+                stress: 0.0,
+                core: 0.0,
+                carved: Carved::No,
+            };
+            if let Some(&(_, carved)) = hole.next_if(|entry| entry.0 == next) {
+                mark.carved = carved;
+            }
+            if let Some(&(_, stress, core)) = hit.next_if(|entry| entry.0 == next) {
+                mark.stress = stress;
+                mark.core = core;
+            }
+            marks.push((cell(next), mark));
+        }
+        marks
+    }
+
+    /// Notes one impact on the grid.
+    ///
+    /// `body` is the pose of the body that owns the grid and `point` the impact
+    /// in world space. The stress it leaves in a cell falls off with the
+    /// ragged distance of the cell, so what fails is a rough ball.
+    pub fn add_impact(
+        &mut self,
+        _grid: &Grid,
+        body: &Transform,
+        point: Vec3,
+        impulse: f32,
+        params: &ImpactParams,
+    ) {
+        let size = VOXEL_SIZE_METERS;
+        let force = impulse / params.fixed_step_seconds;
+        let peak = force / (size * size);
+        self.impacts.push(Impact {
+            local: body.basis.transposed().apply(point - body.origin),
+            peak,
+            radius: params.radius,
+            falloff: select_max(params.falloff_radius, size * 0.5),
+        });
+        self.peak += select_max(peak, 0.0);
+    }
+
+    /// Carves one hole out of the solid cells it reaches.
+    ///
+    /// `body` is the pose of the body that owns the grid. A cell is removed
+    /// when its ragged distance from the middle of the hole is within the
+    /// radius of its material's class and its material has a finite strength.
+    /// A removed cell within [`RIM_METERS`] of the edge of any of the three
+    /// radii is pulverised and the rest come away as debris. A cell an
+    /// earlier hole of the step removed is left as that hole had it.
+    pub fn add_hole(&mut self, grid: &Grid, body: &Transform, hole: &Hole) {
+        let radii = hole.radii();
+        let [soft, medium, hard] = radii;
+        if soft <= 0.0 {
+            return;
+        }
+        let local = body.basis.transposed().apply(hole.point - body.origin);
+        let size = VOXEL_SIZE_METERS;
+        let dims = grid.dims();
+        let reach = soft * (1.0 + WOBBLE) + size;
+        let (min_x, max_x) = span(local.x, reach, dims.x);
+        let (min_y, max_y) = span(local.y, reach, dims.y);
+        let (min_z, max_z) = span(local.z, reach, dims.z);
+        if min_x > max_x {
+            return;
+        }
+        let in_rim =
+            |distance: f32, radius: f32| distance < radius && distance > radius - RIM_METERS;
+        let palette = grid.palette();
+        let limit_of = |id: u8| {
+            let breakable = palette
+                .get(usize::from(id))
+                .is_some_and(|entry| entry.strength.is_finite());
+            match material_hardness(material_type(id)) {
+                class @ 0..=2 if breakable => radii[usize::from(class)],
+                _ => 0.0,
+            }
+        };
+        let mut limits = [f32::NAN; 256];
+        let furthest = (soft * (1.0 + WOBBLE) + 0.015) / size;
+        let before = self.carved.len();
+        let cells = grid.cells();
+
+        for z in min_z..=max_z {
+            let across = (z as f32 + 0.5) - local.z / size;
+            for y in min_y..=max_y {
+                let up = (y as f32 + 0.5) - local.y / size;
+                let left = furthest * furthest - (across * across + up * up);
+                if left < 0.0 {
+                    continue;
+                }
+                let half = left.sqrt() + 1.0;
+                let middle = local.x / size;
+                let first = min_x.max((middle - half) as i32);
+                let last = max_x.min((middle + half) as i32);
+                if first > last {
+                    continue;
+                }
+                let start = grid.index_of(Coord {
+                    x: first as u32,
+                    y: y as u32,
+                    z: z as u32,
+                });
+                let Some(row) = cells.get(start..=start + (last - first) as usize) else {
+                    continue;
+                };
+                for (x, &material) in (first..).zip(row) {
+                    if material == 0 {
+                        continue;
+                    }
+                    let known = limits[usize::from(material)];
+                    let limit = if known.is_nan() {
+                        let found = limit_of(material);
+                        limits[usize::from(material)] = found;
+                        found
+                    } else {
+                        known
+                    };
+                    if limit <= 0.0 {
                         continue;
                     }
                     let center = Vec3::new(
@@ -113,16 +688,175 @@ impl Damage {
                         (y as f32 + 0.5) * size,
                         (z as f32 + 0.5) * size,
                     );
-                    let distance = (center - local).length();
-                    if distance <= radius {
-                        let ratio = distance / falloff;
-                        if let Some(stress) = self.stress.get_mut(index) {
-                            *stress += base_stress / (1.0 + ratio * ratio);
-                            self.touch(coord);
-                        }
+                    let distance = ragged_distance((center - local) / size);
+                    if distance >= limit {
+                        continue;
                     }
+                    let dust = in_rim(distance, soft)
+                        || in_rim(distance, medium)
+                        || in_rim(distance, hard);
+                    let coord = Coord {
+                        x: x as u32,
+                        y: y as u32,
+                        z: z as u32,
+                    };
+                    self.carved
+                        .push((key(coord), if dust { Carved::Dust } else { Carved::Debris }));
                 }
             }
+        }
+        if self.carved.len() > before {
+            self.holes += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bands::{MaterialType, default_material, material_band_first};
+    use crate::grid::{CellBox, Dims};
+
+    /// A block of 40 cells a side whose lower half along x is plaster, then a
+    /// quarter of brick and a quarter of rock.
+    fn layered() -> Grid {
+        let palette: Vec<_> = (0..=255u8).map(default_material).collect();
+        let side = 40;
+        let Ok(mut grid) = Grid::new(
+            Dims {
+                x: side,
+                y: side,
+                z: side,
+            },
+            Vec3::ZERO,
+            &palette,
+        ) else {
+            panic!("the grid should be valid");
+        };
+        let slab = |first: u32, last: u32| CellBox {
+            min: Coord {
+                x: first,
+                y: 0,
+                z: 0,
+            },
+            max: Coord {
+                x: last,
+                y: side - 1,
+                z: side - 1,
+            },
+        };
+        let plaster = material_band_first(MaterialType::Plaster);
+        let brick = material_band_first(MaterialType::Brick);
+        let rock = material_band_first(MaterialType::Rock);
+        assert!(grid.fill(slab(0, 19), plaster).is_ok());
+        assert!(grid.fill(slab(20, 29), brick).is_ok());
+        assert!(grid.fill(slab(30, 39), rock).is_ok());
+        grid
+    }
+
+    /// The ragged distance stays within the wobble of the true one.
+    #[test]
+    fn the_ragged_distance_follows_the_true_one() {
+        for index in 0..500_u32 {
+            let turn = index as f32 * 2.399_963;
+            let height = 1.0 - 2.0 * (index as f32 + 0.5) / 500.0;
+            let ring = (1.0 - height * height).sqrt();
+            let offset = Vec3::new(ring * turn.cos(), height, ring * turn.sin()) * 20.0;
+            let ragged = ragged_distance(offset);
+            assert!(ragged > 2.0 / (1.0 + WOBBLE) - 0.06, "{ragged}");
+            assert!(ragged < 2.0 / (1.0 - WOBBLE) + 0.06, "{ragged}");
+        }
+        assert!(ragged_distance(Vec3::ZERO).abs() < 1e-6);
+    }
+
+    /// A hole takes soft material further out than hard material and never
+    /// rock, and pulverises the cells at its edge.
+    #[test]
+    fn a_hole_removes_by_hardness() {
+        let grid = layered();
+        let mut damage = Damage::new(&grid);
+        damage.add_hole(
+            &grid,
+            &Transform::IDENTITY,
+            &Hole {
+                point: Vec3::new(2.0, 2.0, 2.0),
+                soft_radius: 1.5,
+                medium_radius: 0.6,
+                hard_radius: 0.0,
+            },
+        );
+        let marked = damage.marked(&grid);
+        assert!(!marked.is_empty());
+        let (mut plaster, mut brick, mut dust, mut debris) = (0, 0, 0, 0);
+        for (coord, mark) in &marked {
+            assert_ne!(mark.carved, Carved::No);
+            assert!(coord.x < 30, "rock never goes");
+            if coord.x < 20 {
+                plaster += 1;
+            } else {
+                brick += 1;
+                assert!(coord.x < 28, "brick goes only near the middle");
+            }
+            if mark.carved == Carved::Dust {
+                dust += 1;
+            } else {
+                debris += 1;
+            }
+        }
+        assert!(plaster > 4 * brick);
+        assert!(brick > 0);
+        assert!(dust > 0);
+        assert!(debris > dust);
+    }
+
+    /// A hole narrower than the rim leaves nothing but dust.
+    #[test]
+    fn a_small_hole_is_all_dust() {
+        let grid = layered();
+        let mut damage = Damage::new(&grid);
+        damage.add_hole(
+            &grid,
+            &Transform::IDENTITY,
+            &Hole {
+                point: Vec3::new(1.0, 2.0, 2.0),
+                soft_radius: 0.18,
+                medium_radius: 0.0,
+                hard_radius: 0.0,
+            },
+        );
+        let marked = damage.marked(&grid);
+        assert!(!marked.is_empty());
+        assert!(marked.iter().all(|(_, mark)| mark.carved == Carved::Dust));
+    }
+
+    /// The radii of a hole are brought into order.
+    #[test]
+    fn radii_are_ordered() {
+        let hole = Hole {
+            point: Vec3::ZERO,
+            soft_radius: 9.0,
+            medium_radius: 7.0,
+            hard_radius: -1.0,
+        };
+        assert_eq!(
+            hole.radii(),
+            [MAXIMUM_HOLE_RADIUS, MAXIMUM_HOLE_RADIUS, 0.0]
+        );
+    }
+
+    /// The wave stays within a thousandth of a sine and never leaves the
+    /// range of one, on both sides of zero and far from it.
+    #[test]
+    fn the_wave_follows_a_sine() {
+        for step in -40_000..40_000_i32 {
+            let turns = step as f32 * 0.001;
+            let found = wave(turns);
+            let expected = (f64::from(turns) * std::f64::consts::TAU).sin() as f32;
+            assert!(
+                (found - expected).abs() < 2.0e-3,
+                "{turns}: {found} {expected}"
+            );
+            assert!(found.abs() <= 1.0);
         }
     }
 }

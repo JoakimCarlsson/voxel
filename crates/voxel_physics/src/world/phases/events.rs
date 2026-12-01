@@ -54,7 +54,9 @@ impl world::World {
         self.contact_events.clear();
         self.impacts.clear();
         self.contact_events.extend_from_slice(&self.ended_events);
+        self.awake_points = 0;
         for block in blocks {
+            self.awake_points += block.points;
             self.contact_events.extend(block.events);
             self.impacts.extend(block.impacts);
         }

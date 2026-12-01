@@ -12,10 +12,13 @@ use super::gpu::{GpuField, GpuParticle, GpuStyle};
 pub const RENDER_LIMIT: usize = 131_072;
 
 /// Largest side of the density volume in cells.
-const VOLUME_MAX_DIM: u32 = 32;
+const VOLUME_MAX_DIM: u32 = 64;
 
 /// Smallest cell of the density volume in metres.
 const VOLUME_MIN_CELL: f32 = 0.05;
+
+/// Cells a particle's density is spread over at least, as a radius.
+const MIN_SPLAT_CELLS: f32 = 1.5;
 
 /// A particle's depth and its index in the frame.
 type Ranked = (f32, usize);
@@ -93,8 +96,31 @@ fn cells_along(extent: f32, cell: f32) -> u32 {
     ((extent / cell).ceil() as u32 + 1).clamp(1, VOLUME_MAX_DIM)
 }
 
+/// The cell size for smoke whose longest side is `longest` metres: the
+/// smallest of the sizes [`VOLUME_MIN_CELL`] doubles to that fits the smoke
+/// into the volume with a cell to spare for the snapped corner.
+///
+/// With the corner snapped to a multiple of the cell, the cells then lie on a
+/// lattice fixed in the world that changes only when the smoke grows past a
+/// doubling, and not with every particle that drifts: a volume fitted afresh
+/// to the particles every frame samples the same smoke differently each time,
+/// which shows as shadows that flicker.
+fn stable_cell(longest: f32) -> f32 {
+    let mut cell = VOLUME_MIN_CELL;
+    while longest / cell > (VOLUME_MAX_DIM - 2) as f32 && cell < 1.0e6 {
+        cell *= 2.0;
+    }
+    cell
+}
+
 impl ParticleVolume {
     /// Adds the density of one particle to the cells within its radius.
+    ///
+    /// A particle smaller than [`MIN_SPLAT_CELLS`] cells is spread over that
+    /// many, thinned so that it dims a ray through the volume as much as
+    /// before: a puff that falls between cell centres would otherwise add
+    /// nothing in one frame and all of its density to one cell in the next,
+    /// and its shadow would blink as it drifts.
     fn splat(&mut self, position: Vec3, size: f32, strength: f32) {
         let radius = size * 0.5;
         if radius <= 0.0 || strength <= 0.0 {
@@ -103,7 +129,10 @@ impl ParticleVolume {
         let inverse_cell = 1.0 / self.cell_size;
         let local = (position - self.origin) * inverse_cell;
         let centre = [local.x, local.y, local.z];
-        let reach = radius * inverse_cell;
+        let exact = radius * inverse_cell;
+        let reach = select_max(exact, MIN_SPLAT_CELLS);
+        let thinning = exact / reach;
+        let strength = strength * thinning * thinning * thinning;
         let bounds = |axis: usize| {
             let last = self.dims[axis] as i32 - 1;
             let middle = centre[axis];
@@ -155,14 +184,20 @@ impl ParticleVolume {
         };
         let extent = high - low;
         let longest = select_max(select_max(extent.x, extent.y), extent.z);
-        let cell = select_max(longest / (VOLUME_MAX_DIM - 1) as f32, VOLUME_MIN_CELL);
+        let cell = stable_cell(longest);
+        let origin = Vec3::new(
+            (low.x / cell).floor() * cell,
+            (low.y / cell).floor() * cell,
+            (low.z / cell).floor() * cell,
+        );
+        let span = high - origin;
         let dims = [
-            cells_along(extent.x, cell),
-            cells_along(extent.y, cell),
-            cells_along(extent.z, cell),
+            cells_along(span.x, cell),
+            cells_along(span.y, cell),
+            cells_along(span.z, cell),
         ];
         let mut volume = Self {
-            origin: low,
+            origin,
             cell_size: cell,
             dims,
             density: vec![0.0; dims[0] as usize * dims[1] as usize * dims[2] as usize],

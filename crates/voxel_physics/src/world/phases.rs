@@ -6,7 +6,7 @@ mod contacts;
 mod continuous;
 mod events;
 mod islands;
-mod pairs;
+pub(crate) mod pairs;
 mod sleep;
 
 pub(crate) use broad_phase::{BodyProxies, destroy_proxies};

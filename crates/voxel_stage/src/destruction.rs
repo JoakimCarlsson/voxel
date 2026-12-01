@@ -42,6 +42,30 @@ impl<'a> StageHost<'a> {
             .as_ref()
             .ok_or_else(|| failure("no fracture is kept"))
     }
+
+    /// The grid and the stress field of a slot, which is made for the grid
+    /// when the slot is the next one.
+    ///
+    /// # Errors
+    ///
+    /// When the grid is gone or the slot is neither a field nor the next one.
+    fn field(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+    ) -> Result<(&voxel_grid::Grid, &mut Damage), voxel_scene::Failure> {
+        let Some(entry) = self.stage.grids.get(grid) else {
+            return Err(failure("the grid of the body is gone"));
+        };
+        let damages = &mut self.stage.sim.damages;
+        if slot as usize == damages.len() {
+            damages.push(Damage::new(&entry.grid));
+        }
+        let Some(damage) = damages.get_mut(slot as usize) else {
+            return Err(failure("the stress field is missing"));
+        };
+        Ok((&entry.grid, damage))
+    }
 }
 
 /// A failure of the step with a description.
@@ -73,9 +97,9 @@ const fn coordinate(coord: voxel_grid::Coord) -> [u32; 3] {
     [coord.x, coord.y, coord.z]
 }
 
-/// The voxel shape a collider describes, or nothing when no cell is solid.
-/// It reads nothing but the collider, so it may be built on any thread.
-pub(crate) fn voxel_shape(collider: Collider) -> Option<Cuboid> {
+/// Which palette ids are solid and the physics material of each id, as the
+/// physics world takes them.
+fn collider_tables(collider: &Collider) -> ([bool; PALETTE_SIZE], Vec<Material>) {
     let materials: Vec<Material> = collider
         .materials
         .iter()
@@ -90,13 +114,11 @@ pub(crate) fn voxel_shape(collider: Collider) -> Option<Cuboid> {
     for (flag, &solid) in physical.iter_mut().zip(&collider.physical) {
         *flag = solid;
     }
-    let voxels = VoxelCollision::new(
-        collider.dims,
-        collider.size,
-        collider.ids,
-        &physical,
-        &materials,
-    );
+    (physical, materials)
+}
+
+/// The voxel shape of collision data, or nothing when no cell is solid.
+fn shape_of(voxels: VoxelCollision) -> Option<Cuboid> {
     if voxels.solid_count() == 0 {
         return None;
     }
@@ -105,6 +127,33 @@ pub(crate) fn voxel_shape(collider: Collider) -> Option<Cuboid> {
         Arc::new(voxels),
         Transform::new(Basis::IDENTITY, center),
     ))
+}
+
+/// The voxel shape a collider describes, or nothing when no cell is solid.
+/// It reads nothing but the collider, so it may be built on any thread.
+pub(crate) fn voxel_shape(collider: Collider) -> Option<Cuboid> {
+    let (physical, materials) = collider_tables(&collider);
+    shape_of(VoxelCollision::new(
+        collider.dims,
+        collider.size,
+        collider.ids,
+        &physical,
+        &materials,
+    ))
+}
+
+/// The collision data of the voxel shape a voxel body has in the physics
+/// world, when it has exactly one shape and that is a voxel shape.
+fn current_voxels(world: &World, body: &Body) -> Option<Arc<VoxelCollision>> {
+    let shapes = if body.kind == BodyKind::Dynamic {
+        world.find_rigid_body(rigid_of(body.rigid))?.boxes()
+    } else {
+        world.find_static_body(static_of(body.fixed))?.boxes()
+    };
+    match shapes {
+        [only] => only.voxels.clone(),
+        _ => None,
+    }
 }
 
 /// Replaces the shapes of the physics body of a voxel body with a voxel
@@ -199,14 +248,67 @@ impl BodiesHost for StageHost<'_> {
     }
 
     /// Replaces the shapes of the physics body of a voxel body.
+    ///
+    /// When the collider names the cells that changed and the body has the
+    /// collision data of the same grid, that data is patched around those
+    /// cells, which gives the same shape as building it from nothing for the
+    /// cost of the cells that changed. A static or kinematic body is patched
+    /// in place, so it keeps its contacts and only what lies near the changed
+    /// cells is looked at again; the data of a rigid body is taken from it,
+    /// patched and given back as a new shape, since its mass changes with it.
     fn set_colliders(
         &mut self,
         body: &Body,
-        collider: Collider,
+        mut collider: Collider,
         debris: bool,
     ) -> Result<(), voxel_scene::Failure> {
-        let shape = voxel_shape(collider);
-        replace_shapes(&mut self.stage.sim.world, body, shape.as_ref(), debris)
+        let world = &mut self.stage.sim.world;
+        let Some(entry) = self.stage.grids.get(body.grid) else {
+            return Err(failure("the grid of the body is gone"));
+        };
+        let cells = entry.grid.cells();
+        let before = current_voxels(world, body).filter(|old| {
+            !collider.changed.is_empty()
+                && old.dims() == collider.dims
+                && old.size() == collider.size
+        });
+        let shape = match before {
+            Some(old) if body.kind != BodyKind::Dynamic => {
+                drop(old);
+                let (physical, materials) = collider_tables(&collider);
+                let mut solid = 0;
+                let patched = world.static_body_mut(static_of(body.fixed)).patch_voxels(
+                    0,
+                    &collider.changed,
+                    |voxels| {
+                        voxels.patch(cells, &physical, &materials, &collider.changed);
+                        solid = voxels.solid_count();
+                    },
+                );
+                if patched.is_ok() && solid > 0 {
+                    return Ok(());
+                }
+                if patched.is_ok() {
+                    return replace_shapes(world, body, None, debris);
+                }
+                collider.ids = cells.to_vec();
+                voxel_shape(collider)
+            }
+            Some(old) => {
+                replace_shapes(world, body, None, debris)?;
+                let mut voxels = Arc::try_unwrap(old).unwrap_or_else(|shared| (*shared).clone());
+                let (physical, materials) = collider_tables(&collider);
+                voxels.patch(cells, &physical, &materials, &collider.changed);
+                shape_of(voxels)
+            }
+            None => {
+                if collider.ids.len() != cells.len() {
+                    collider.ids = cells.to_vec();
+                }
+                voxel_shape(collider)
+            }
+        };
+        replace_shapes(world, body, shape.as_ref(), debris)
     }
 
     /// The destruction settings.
@@ -214,13 +316,14 @@ impl BodiesHost for StageHost<'_> {
         self.stage.sim.settings
     }
 
-    /// The impacts of the step that just ran.
-    fn impacts(&mut self) -> Vec<Impact> {
+    /// The impacts of the step that just ran that close fast enough.
+    fn impacts(&mut self, minimum_closing_speed: f32) -> Vec<Impact> {
         self.stage
             .sim
             .world
             .impacts()
             .iter()
+            .filter(|impact| impact.closing_speed >= minimum_closing_speed)
             .map(|impact| Impact {
                 shape_a: shape_ref(impact.shape_a),
                 shape_b: shape_ref(impact.shape_b),
@@ -230,6 +333,38 @@ impl BodiesHost for StageHost<'_> {
                 impulse: impact.impulse,
             })
             .collect()
+    }
+
+    /// Takes the blows struck since the last pass.
+    fn take_blows(&mut self) -> Vec<voxel_scene::Blow> {
+        std::mem::take(&mut self.stage.sim.blows)
+    }
+
+    /// Takes the holes carved since the last pass.
+    fn take_holes(&mut self) -> Vec<voxel_scene::Hole> {
+        std::mem::take(&mut self.stage.sim.holes)
+    }
+
+    /// The revision of the links between entities and components.
+    fn link_revision(&mut self) -> u64 {
+        self.stage.components.links()
+    }
+
+    /// Moves the grids whose cells may have changed to `grids`.
+    fn take_edited_grids(&mut self, grids: &mut Vec<Handle>) {
+        self.stage.sim.edited_grids.drain_into(grids);
+    }
+
+    /// The boxes of the cells of a grid written since a version, when known.
+    fn cells_changed_since(&mut self, grid: Handle, version: u64) -> Vec<([u32; 3], [u32; 3])> {
+        self.stage.grids.get(grid).map_or_else(Vec::new, |entry| {
+            entry
+                .grid
+                .cells_changed_since(version)
+                .iter()
+                .map(|cells| (coordinate(cells.min), coordinate(cells.max)))
+                .collect()
+        })
     }
 
     /// The length of a physics step.
@@ -276,6 +411,7 @@ impl BodiesHost for StageHost<'_> {
         sim.splits.clear();
         sim.damages.clear();
         sim.fracture = None;
+        sim.last_piece_grid = Handle::default();
     }
 
     /// Ends a destruction pass.
@@ -295,18 +431,9 @@ impl BodiesHost for StageHost<'_> {
         impulse: f32,
         params: &ImpactParams,
     ) -> Result<(), voxel_scene::Failure> {
-        let Some(entry) = self.stage.grids.get(grid) else {
-            return Err(failure("the grid of the body is gone"));
-        };
-        let damages = &mut self.stage.sim.damages;
-        if slot as usize == damages.len() {
-            damages.push(Damage::new(&entry.grid));
-        }
-        let Some(damage) = damages.get_mut(slot as usize) else {
-            return Err(failure("the stress field is missing"));
-        };
+        let (grid, damage) = self.field(slot, grid)?;
         damage.add_impact(
-            &entry.grid,
+            grid,
             pose,
             point,
             impulse,
@@ -314,6 +441,28 @@ impl BodiesHost for StageHost<'_> {
                 radius: params.radius,
                 falloff_radius: params.falloff_radius,
                 fixed_step_seconds: params.fixed_step_seconds,
+            },
+        );
+        Ok(())
+    }
+
+    /// Carves a hole out of the grid of a stress field.
+    fn add_hole(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+        pose: &Transform,
+        hole: &voxel_scene::Hole,
+    ) -> Result<(), voxel_scene::Failure> {
+        let (grid, damage) = self.field(slot, grid)?;
+        damage.add_hole(
+            grid,
+            pose,
+            &voxel_grid::Hole {
+                point: hole.point,
+                soft_radius: hole.soft_radius,
+                medium_radius: hole.medium_radius,
+                hard_radius: hole.hard_radius,
             },
         );
         Ok(())
@@ -378,12 +527,14 @@ impl BodiesHost for StageHost<'_> {
                 max: coordinate(found.max()),
                 anchored: u32::from(found.anchored()),
                 cell_count: u32::try_from(found.len()).unwrap_or(u32::MAX),
+                mass: found.mass(),
             });
         found.unwrap_or(Component {
             min: [0; 3],
             max: [0; 3],
             anchored: 0,
             cell_count: 0,
+            mass: 0.0,
         })
     }
 
@@ -406,6 +557,8 @@ impl BodiesHost for StageHost<'_> {
             return Err(failure("the grid of the body is gone"));
         };
         fracture.retain_in(&mut entry.grid);
+        self.stage.sim.edited_grids.insert(grid);
+        self.stage.palette_pending.insert(grid);
         Ok(())
     }
 
@@ -486,7 +639,17 @@ impl BodiesHost for StageHost<'_> {
             return Err(failure("the piece is not available"));
         };
         grid.set_transform(&piece.transform);
-        let grid = stage.grids.insert(GridEntry::new(grid));
+        let source = stage
+            .find(piece.source, ComponentKind::VoxelGrid)
+            .unwrap_or_default();
+        let entry = GridEntry::sharing(
+            grid,
+            [source, stage.sim.last_piece_grid]
+                .into_iter()
+                .filter_map(|handle| stage.grids.get(handle)),
+        );
+        let grid = stage.insert_grid(entry);
+        stage.sim.last_piece_grid = grid;
         let (rigid, fixed) =
             stage.new_physics_body(piece.kind, &piece.transform, &piece.motion, grid);
         let name = format!("VoxelPiece{}", stage.components.next_name());

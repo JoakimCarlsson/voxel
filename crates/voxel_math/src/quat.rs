@@ -21,6 +21,7 @@ pub struct Quat {
 
 impl Default for Quat {
     /// The identity rotation.
+    #[inline]
     fn default() -> Self {
         Self::IDENTITY
     }
@@ -31,37 +32,44 @@ impl Quat {
     pub const IDENTITY: Self = Self::new(0.0, 0.0, 0.0, 1.0);
 
     /// Creates a quaternion from its components.
+    #[inline]
     pub const fn new(x: f32, y: f32, z: f32, w: f32) -> Self {
         Self { x, y, z, w }
     }
 
     /// Creates a quaternion from an array of x, y, z and w.
+    #[inline]
     pub const fn from_array(array: [f32; 4]) -> Self {
         let [x, y, z, w] = array;
         Self { x, y, z, w }
     }
 
     /// The components as an array of x, y, z and w.
+    #[inline]
     pub const fn to_array(self) -> [f32; 4] {
         [self.x, self.y, self.z, self.w]
     }
 
     /// The conjugate, which is the inverse of a unit quaternion.
+    #[inline]
     pub fn conjugate(self) -> Self {
         Self::new(-self.x, -self.y, -self.z, self.w)
     }
 
     /// The negation of every component, which is the same rotation.
+    #[inline]
     pub fn negated(self) -> Self {
         Self::new(-self.x, -self.y, -self.z, -self.w)
     }
 
     /// The four-component dot product.
+    #[inline]
     pub fn dot(self, other: Self) -> f32 {
         self.x * other.x + self.y * other.y + self.z * other.z + self.w * other.w
     }
 
     /// The quaternion scaled to unit length, or the identity when its length is zero.
+    #[inline]
     pub fn normalized(self) -> Self {
         let length = self.dot(self).sqrt();
         if length <= 0.0 {
@@ -78,6 +86,7 @@ impl Quat {
 
     /// The quaternion scaled to unit length, or the identity when its length
     /// is not above zero.
+    #[inline]
     pub fn normalize(self) -> Self {
         self.normalized()
     }
@@ -85,6 +94,7 @@ impl Quat {
     /// Rotates a vector by this unit quaternion as
     /// `v + t * w + cross(u, t)` with `u` the vector part and
     /// `t = cross(u, v) * 2`.
+    #[inline]
     pub fn rotate(self, vector: Vec3) -> Vec3 {
         let u = Vec3::new(self.x, self.y, self.z);
         let t = u.cross(vector) * 2.0;
@@ -93,6 +103,7 @@ impl Quat {
 
     /// Builds a rotation about an axis, which need not be normalized, by an
     /// angle in radians.
+    #[inline]
     pub fn from_axis_angle(axis: Vec3, radians: f32) -> Self {
         let half = radians * 0.5;
         let n = axis.normalize() * half.sin();
@@ -101,6 +112,7 @@ impl Quat {
 
     /// Converts a rotation basis to a unit quaternion with the branch
     /// order: positive trace first, then the largest diagonal entry.
+    #[inline]
     pub fn from_basis(basis: Basis) -> Self {
         let b = basis;
         let trace = b.x.x + b.y.y + b.z.z;
@@ -141,6 +153,7 @@ impl Quat {
     }
 
     /// Converts this unit quaternion to a rotation basis.
+    #[inline]
     pub fn to_basis(self) -> Basis {
         let xx = self.x * self.x;
         let yy = self.y * self.y;
@@ -161,6 +174,7 @@ impl Quat {
     /// Advances this rotation by a world-space axis-angle displacement in
     /// radians: `normalize(q + 0.5 * (omega * q))` with `omega` the pure
     /// quaternion of the displacement.
+    #[inline]
     pub fn integrate(self, angular_delta: Vec3) -> Self {
         let omega = Self::new(angular_delta.x, angular_delta.y, angular_delta.z, 0.0);
         let derivative = omega * self;
@@ -174,6 +188,7 @@ impl Quat {
     }
 
     /// Interpolates along the shorter arc from `self` to `other`.
+    #[inline]
     pub fn slerp(self, other: Self, t: f32) -> Self {
         let mut cosine = self.dot(other);
         let mut target = other;
@@ -208,6 +223,7 @@ impl Mul for Quat {
     type Output = Self;
 
     /// Composes two rotations; the result applies `other` first, then `self`.
+    #[inline]
     fn mul(self, other: Self) -> Self {
         Self::new(
             self.w * other.x + self.x * other.w + self.y * other.z - self.z * other.y,

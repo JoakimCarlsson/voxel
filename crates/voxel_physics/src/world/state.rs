@@ -26,7 +26,25 @@ use crate::solver::{BodyDelta, BodyInput, KinematicMotion};
 use crate::world::{BodyProxies, BodyRecord, Island, ShapeLookup, SleepingSet, destroy_proxies};
 
 /// Most threads the automatic thread count picks.
-const MAX_AUTOMATIC_THREADS: u32 = 8;
+const MAX_AUTOMATIC_THREADS: u32 = 16;
+
+/// The available parallelism up to which every thread is used.
+const EVERY_THREAD_LIMIT: u32 = 8;
+
+/// The thread count picked for a machine that runs `available` threads at
+/// once. Up to [`EVERY_THREAD_LIMIT`] all are used. Beyond that, seven in ten
+/// are, never fewer than that limit nor more than
+/// [`MAX_AUTOMATIC_THREADS`]: the threads of a large processor are in part
+/// second threads of a core or slower cores, the step is held back by the
+/// slowest thread of each stage, and the game and the renderer need threads
+/// of their own. A step on every thread of such a machine is slower than one
+/// on most of them.
+fn automatic_threads(available: u32) -> u32 {
+    if available <= EVERY_THREAD_LIMIT {
+        return available.max(1);
+    }
+    (available * 7 / 10).clamp(EVERY_THREAD_LIMIT, MAX_AUTOMATIC_THREADS)
+}
 
 /// Smallest fixed step the settings keep.
 const MIN_FIXED_STEP_SECONDS: f32 = 1e-5;
@@ -81,6 +99,9 @@ pub struct World {
     pub(crate) sleeping_touching: u32,
     /// Manifold points of the touching contacts in sleeping sets.
     pub(crate) sleeping_points: u32,
+    /// Manifold points of the touching contacts the last step gathered events
+    /// for that have not gone to sleep since.
+    pub(crate) awake_points: u32,
     /// Island the next step splits, chosen by the last sleep pass.
     pub(crate) split_island_id: u32,
     /// Slots of bodies that changed since the world last looked.
@@ -96,8 +117,12 @@ pub struct World {
     pub(crate) island_awake: Vec<u8>,
     /// Encoded contact changes found by the narrowphase, sorted.
     pub(crate) changed_ids: Vec<u32>,
-    /// Reusable voxel candidate buffers, one per narrowphase block.
-    pub(crate) collision_scratch: Vec<crate::collision::voxel_narrow::Scratch>,
+    /// The buffers of each thread of the narrowphase.
+    pub(crate) collide_workers: Vec<crate::world::phases::pairs::CollideWorker>,
+    /// Ids of the awake contacts of the step, reused between steps.
+    pub(crate) collide_ids: Vec<u32>,
+    /// Manifolds waiting for a contact to be created, reused between steps.
+    pub(crate) collide_deferred: Vec<(u32, crate::collision::voxel_narrow::Clusters)>,
     /// Indices into the active bodies of the bullets that moved fast.
     pub(crate) bullet_indices: Vec<u32>,
     /// Travel of each active body at the start of the bullet phase.
@@ -162,6 +187,7 @@ impl World {
             sleeping_body_count: 0,
             sleeping_touching: 0,
             sleeping_points: 0,
+            awake_points: 0,
             split_island_id: NULL_LINK,
             change_log: ChangeLog::new(),
             changed_slots: Vec::new(),
@@ -169,7 +195,9 @@ impl World {
             changed_statics: Vec::new(),
             island_awake: Vec::new(),
             changed_ids: Vec::new(),
-            collision_scratch: Vec::new(),
+            collide_workers: Vec::new(),
+            collide_ids: Vec::new(),
+            collide_deferred: Vec::new(),
             bullet_indices: Vec::new(),
             travel_snapshot: Vec::new(),
             ended_events: Vec::new(),
@@ -264,15 +292,20 @@ impl World {
     }
 
     /// Takes the handles of the live rigid bodies whose state changed since
-    /// the last call, in ascending slot order. A body changes when its logged
-    /// edits are applied, when the solver or the continuous phase moves it,
-    /// when it falls asleep and when it wakes.
+    /// the last call, in ascending slot order. A body changes when it is
+    /// edited, when the solver or the continuous phase moves it, when it falls
+    /// asleep and when it wakes. A body whose edits the world has yet to
+    /// apply is listed now and again once they are applied.
     pub fn take_changed_bodies(&mut self) -> Vec<RigidHandle> {
         let mut slots = mem::take(&mut self.changed_slots);
+        for &slot in &slots {
+            self.changed_flags[slot as usize] = false;
+        }
+        self.change_log.copy_to(&mut slots);
         slots.sort_unstable();
+        slots.dedup();
         let mut handles = Vec::with_capacity(slots.len());
         for slot in slots {
-            self.changed_flags[slot as usize] = false;
             if let Some(record) = self.bodies.get(slot as usize)
                 && record.alive
             {
@@ -365,13 +398,13 @@ impl World {
         self.contact_solver.set_lane_preference(settings.simd_lanes);
     }
 
-    /// Resolves the thread count of the settings: zero picks the available
-    /// parallelism, at most [`MAX_AUTOMATIC_THREADS`] and at least one.
+    /// Resolves the thread count of the settings: zero picks one from the
+    /// available parallelism with [`automatic_threads`].
     fn resolved_thread_count(&self) -> u32 {
         match self.settings.worker_threads {
-            0 => std::thread::available_parallelism()
-                .map_or(1, |count| count.get() as u32)
-                .clamp(1, MAX_AUTOMATIC_THREADS),
+            0 => automatic_threads(
+                std::thread::available_parallelism().map_or(1, |count| count.get() as u32),
+            ),
             threads => threads,
         }
     }

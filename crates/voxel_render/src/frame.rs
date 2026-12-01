@@ -818,6 +818,16 @@ impl Default for GridFade {
     }
 }
 
+/// An inclusive box of the voxels of a grid, from its lowest corner through
+/// its highest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoxelBox {
+    /// The lowest voxel along each axis.
+    pub min: [u32; 3],
+    /// The highest voxel along each axis.
+    pub max: [u32; 3],
+}
+
 /// A voxel grid borrowed for the frame.
 #[derive(Clone, Copy, Debug)]
 pub struct Grid<'a> {
@@ -841,6 +851,14 @@ pub struct Grid<'a> {
     /// when whoever owns the grid built them ahead of the frame; the renderer
     /// builds them itself when there are none or their count is wrong.
     pub occupancy: Option<&'a [u32]>,
+    /// Boxes that between them hold every voxel that differs from the voxels
+    /// the grid had at the content version `changed_since`, when whoever owns
+    /// the grid knows them; empty when it does not. A renderer that holds the
+    /// voxels of that version writes the boxes and nothing else, so an edit
+    /// of a large grid costs what it changed.
+    pub changed: &'a [VoxelBox],
+    /// The content version `changed` starts from.
+    pub changed_since: u64,
 }
 
 /// Builds the occupancy words the renderer keeps beside the voxels of a grid
@@ -908,6 +926,10 @@ pub enum ParticleSprite {
     Streak = 4,
     /// A ring.
     Ring = 5,
+    /// Fire, drawn by its heat and not lit: the brightness of the particle's
+    /// colour is its temperature, from white hot down to soot, and noise
+    /// laid in the world tears its edge and veins it with heat.
+    Flame = 6,
 }
 
 /// How a particle quad is oriented.
@@ -1010,6 +1032,10 @@ pub struct ParticleStyle {
     pub receive_shadows: bool,
     /// Whether it shadows the world.
     pub cast_shadows: bool,
+    /// Whether a sprite is cut off where a voxel lies between a point of it
+    /// and the middle of its particle, so that what a wall stopped does not
+    /// show on the other side of the wall.
+    pub clipped: bool,
 }
 
 impl Default for ParticleStyle {
@@ -1033,6 +1059,7 @@ impl Default for ParticleStyle {
             self_shadow: false,
             receive_shadows: false,
             cast_shadows: false,
+            clipped: false,
         }
     }
 }

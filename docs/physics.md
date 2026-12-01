@@ -87,11 +87,15 @@ is untouched, so setting the flag again resumes it where it stopped. `Scene`
 drives the flag from the owning entity's `active_in_hierarchy` state; see
 [Entity](api/scene/entity.md).
 
-After each step the scene copies every simulated rigid body's transform onto
-its owning entity, in ascending body handle order, and synchronizes the render
-consumers in that entity's subtree: the attached voxel grid, and any grid,
-light or camera on a descendant. Only a grid's transform version changes, so the
-renderer re-uploads the 80-byte grid table and nothing else. Physics bodies on
+After each step the scene copies the transform of every simulated rigid body
+the step changed onto its owning entity, in ascending body handle order, and
+synchronizes the render consumers in that entity's subtree: the attached voxel
+grid, and any grid, light or camera on a descendant. The bodies come from
+`World::take_changed_bodies`, so a body that sleeps costs nothing here, in the
+interpolation that follows or in the check for bodies that fell out of the
+world: a scene of ten thousand bodies at rest steps in the time of the few that
+move. Only a grid's transform version changes, so the renderer re-uploads the
+records of the grid table that changed and nothing else. Physics bodies on
 descendants are not written, because the solver owns a body's transform.
 
 ## Solver
@@ -132,14 +136,35 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   rows are sorted into empty, full and mixed, and a full row between four
   full rows is open only at its two ends, so the inside of a solid body is
   marked a row at a time. That pass runs in the step after a grid changed, on
-  the thread that steps. A body created from a
+  the thread that steps. When the grid knows which cells were written since
+  the collider was built (`Grid::cells_changed_since`), as it does after an
+  impact chipped it, the collider is patched in place instead with
+  `VoxelCollision::patch`: the scene takes the collision data from the body,
+  redoes the cells of the changed boxes and the open faces of the rows around
+  them and gives it back, so nothing of the size of the grid is read, copied
+  or allocated and the data is what the whole pass gives. A static or
+  kinematic voxel body is patched where it is, with `Static::patch_voxels`:
+  its shape, proxy and contacts stay, the manifolds of the contacts near the
+  changed cells are rebuilt and only the bodies near them are woken, so a
+  building chipped at one end leaves a pile asleep at the other. A dynamic
+  body's shape is replaced, since its mass changes with it, and its contacts
+  are made again. A body created from a
   [`VoxelBodyBlueprint`](api/voxel/voxel-body-blueprint.md) skips it: the
   blueprint ran the same pass when it was built, on whichever thread the game
   chose, and the body gets the finished shape at creation. The shape is a
   function of the grid alone, so the simulation is the same either way.
-- **Voxel narrowphase** visits only the cells with an open face inside the
-  overlap of the two bounding boxes. Cached surface bounds for each x row
-  skip empty rows and clip the scan to surface cells. Each pair of cells is tested as two cubes
+- **Voxel narrowphase** first asks whether the two bounding boxes are apart:
+  a pair that holds no points and whose boxes are apart along the axis that
+  parted them last step is left as it is, at the cost of one projection, so the
+  many pairs whose fat boxes overlap while the bodies do not touch cost almost
+  nothing. Otherwise it visits only the cells with an open face inside the
+  overlap of the two bounding boxes. Of two voxel shapes it walks the grid of
+  more cells and looks the cells of the other up around each: the few rows of
+  a building that a piece of rubble lies within are read in a stretch, while
+  walking the rubble would look into the building around every cell of it.
+  Cached surface bounds for each x row
+  skip empty rows and clip the scan to surface cells, and each row is clipped
+  again to the stretch that can reach the other box. Each pair of cells is tested as two cubes
   by a separating axis test that gives one point halfway between them, or the
   four corners of the patch they share when they meet face to face. The axes
   and projected radii of voxel cubes are prepared once per shape pair and
@@ -152,17 +177,23 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   solid cell is bent along the open faces when little of it is lost, so a body
   does not catch on the seams of a flat surface. The points found are grouped by normal, two normals belonging to
   one group when their dot product exceeds 0.95. Each group keeps at most
-  64 candidates during the scan; a full buffer is reduced to patch points plus
-  its deepest candidate before more points are added. The final reduction
+  64 candidates as they are found; a group that finds more keeps only its
+  outermost points from then on, the farthest along eight directions in its
+  plane and the deepest, so a patch of thousands of cells is followed a point
+  at a time in constant space. The final reduction
   keeps at most four points. Candidate buffers are reused across pairs and
-  steps by each narrowphase block, and rebuilt manifolds are stored inline. A pair keeps at most four groups, the deepest first. A
+  steps by each narrowphase thread, and rebuilt manifolds are stored inline. A pair keeps at most four groups, the deepest first. A
   pair that involves a voxel shape therefore has up to four contacts: the one
   the broadphase created and up to three siblings it owns (`Contact::parent`
   and `siblings`), which share its proxies and live and die with it. A group
   goes to the contact whose last normal it agrees with, by a dot product above
   0.9, so a contact keeps its accumulated impulses while its normal holds, and
-  a contact left without a group stops touching. The sibling contacts are
-  created, matched and linked after the parallel narrowphase, in contact order,
+  a contact left without a group stops touching. Threads claim contacts sixteen
+  at a time, so a few costly pairs do not hold one thread back, and hand the
+  groups to the contacts of their pair themselves; only a pair that needs a
+  sibling contact that does not exist yet is finished after the parallel
+  narrowphase, in contact order. A contact is updated from its own state
+  alone and the changes are sorted by contact,
   so the result does not depend on the thread count. A manifold is reused only
   while the primary contact can be, and the siblings follow it. When two cells
   sink into each other by more than half a cell, the closed faces stop
@@ -342,13 +373,40 @@ fuses a multiply with an add, so a step gives the same bits on every run.
 ## Destruction
 
 Destruction runs after the solver, inside `Scene::step_physics`, and reads the
-impacts the step recorded. The pass is `voxel_scene::bodies`, which
+impacts the step recorded, the blows struck with `Scene::strike_voxels` and the
+holes carved with `Scene::make_hole`. The pass is `voxel_scene::bodies`, which
 keeps the table of voxel bodies and asks the scene to create, replace and
 destroy their grids, physics bodies and entities. An impact below `minimum_impact_speed` is ignored.
 Every other impact spreads stress over the voxels within
 `maximum_damage_radius` of its contact point, falling off with
 `stress_falloff_radius`, and a voxel fails when the stress it has taken this
 step reaches its material's `strength`.
+
+A hole does not go by stress. It removes every voxel within a radius of its
+middle that depends on the hardness class of the voxel's material band: the
+soft radius for the softest class, the medium radius for brick, concrete and
+weak metal, the hard radius for hard metal, and none for heavy metal, rock
+and the unbreakable. An explosion is one hole whose three radii shrink, so it
+takes plaster and wood far out, masonry nearer and steel only at its heart.
+
+Both break a ragged ball out of a grid. The distance of a voxel from the
+middle is warped by a fixed function of its direction, up to about a quarter
+either way in broad lobes, and by a few centimetres from one voxel to the
+next, so the edge is rough and the same hit always leaves the same edge.
+Not every failed voxel becomes debris:
+
+- The failed voxels within 0.185 m of the edge of what failed are pulverised.
+  For a hole that is the band inside each of its three radii; for stress it
+  is the voxels that would have held had the impact been that much further
+  away. They leave the grid, are reported as breaks for the game to show as
+  dust, and become no body. A hit that fails less than that depth only chips
+  voxels away and creates nothing to simulate, and debris does not sit flush
+  against the wall it came from.
+- The rest is cracked: up to eight planes of random direction, two for each
+  metre from the middle of the debris to its furthest face, pass near its
+  middle, and the voxels within 5 cm of a plane are pulverised as well. The
+  planes follow from the cells that failed, so a step is still
+  deterministic.
 
 What the failures leave behind is decided by connectivity, never per voxel:
 
@@ -361,14 +419,25 @@ What the failures leave behind is decided by connectivity, never per voxel:
   side: each body is analysed alone, so ground that is undercut in one body
   but continues into the next is held only by this flag. No connectivity is
   followed across bodies. A piece that becomes a body of its own never has it.
-- The voxels that failed are flood filled the same way, so what breaks out is
-  the chunk they form, not one body per voxel. A wall built with weak mortar
-  between strong bricks therefore sheds bricks, because the joints fail first
-  and the bricks are what is left connected.
+- The debris is flood filled the same way, so what breaks out is the chunks
+  the cracks leave, not one body per voxel and not one lump the shape of the
+  hole. A wall built with weak mortar between strong bricks therefore sheds
+  bricks, because the joints fail first and the bricks are what is left
+  connected.
+- A group of fewer than 5 voxels that would leave its body, debris or not,
+  is pulverised instead of becoming a body: a crumb costs the solver and the
+  renderer as much as a chunk and is not seen. Its voxels are reported as
+  breaks like the rest of the dust.
 - Debris off a static body leaves along the accumulated impulse, but never
   faster than the closing speed of the impact that freed it. Without that cap a
   small failed mass divides a large impulse and the piece leaves at hundreds of
-  metres a second.
+  metres a second. A hole applies no impulse, so what it cuts out keeps the
+  motion of the body it came from and, off a static body, starts at rest.
+- A dynamic piece lighter than 1000 kg is set spinning at 0.5 rad/s about an
+  axis that follows from the step and its handle, so what breaks does not move
+  as one rigid shape. Dynamic voxel bodies start with an angular damping of
+  0.24 a second, which leaves 0.996 of a body's spin after a step, so the
+  debris tumbles to rest.
 - A body spends its first 8 steps unable to take part
   in destruction, as either side of an impact. Pieces are created exactly where
   they broke off, still touching what they came from, and without the settle
@@ -382,13 +451,57 @@ the grid's `Damage`, asks `Fracture::analyze` what failed and which components
 held, and then creates the bodies, entities and handles for the pieces.
 
 `Fracture::analyze` costs what the damage and the shape of the grid call for,
-not the grid's volume. `Damage` keeps the box around the cells that took
-stress, `Damage::touched`, and only that box is searched for failures. The
-flood fills run over runs of consecutive cells along x instead of over cells:
-runs that share an x in neighbouring rows are joined, and a group is its
-runs, in grid order. A solid chunk of a million cells is a run or two a row,
-so a small crater in it joins a few thousand runs. The groups, their order
-and what is kept are the same as a flood from every cell gives.
+not the grid's volume. `Damage` only notes the impacts of a step. Their
+stress is worked out when the fracture is analysed, and only for impacts
+that can break something: impacts whose reach overlaps are taken together,
+and a group whose peak stresses together stay below the strength of the
+weakest material the grid holds (`Grid::weakest_strength`) is dropped
+without a cell being read, which is most of the contacts of a pile at rest.
+For the others the most stress each cell can take is bounded from its plain
+distance first, and the ragged distance is worked out only for the cells
+that bound says can fail. The wobble of the ragged distance is a parabola
+shaped like a sine, not a library sine, so it costs a few multiplications
+and gives the same bits on every machine. A hole lists the cells it removes,
+row by row inside its ball.
+
+The flood fills run over runs of consecutive cells along x instead of over
+cells: runs that share an x in neighbouring rows are joined, and a group is
+its runs, in grid order. A solid chunk of a million cells is a run or two a
+row, so a small crater in it joins a few thousand runs. The groups, their
+order and what is kept are the same as a flood from every cell gives. Rows
+are read eight cells at a time, and the grid is not copied to take the failed
+cells out: only the rows that hold a failed cell are.
+
+A grid that a fracture has kept or cut out is known to be one group, until a
+cell of it is written. `Fracture::analyze` then does not search the whole of
+such a grid for what came loose. The failed cells are told apart into sites,
+cells within 12 of each other on every axis being one site, so a building
+hit at both ends in one step is searched around each hit and not across
+everything between them. The box of each site is grown by a margin of 6
+cells and what is left inside is grouped: a group that does not reach the
+outermost layer of its box lies wholly inside it and has come loose, and
+when the groups of a box that do reach it are one group, or a flood of the
+cells just outside the boxes finds them joined, they and everything outside
+are the group the body keeps. A box whose groups could not be shown to be
+joined is grown alone, to 16 and then 40 cells, and only when that does not
+tell, as when a wall is cut in two, or when the boxes come to more than a
+quarter of the grid, is the whole grid searched. The flood visits at most
+one cell for every 256 of the grid, since a whole search reads rows a word
+at a time and is cheaper than a long flood. The groups, their order, the
+retained one and the cells left are the same either way; a hit on a block of
+seven million cells costs the few thousand around the crater. A grid a game
+filled is searched whole the first time it breaks, which is also when
+anything in it that was never joined to the rest comes away.
+
+`crates/voxel_stage/examples/physics_stress.rs` runs piles, wrecked walls,
+resting scenes, cratered terrain and buildings blown apart with holes
+(`blast`) headless and prints the time per step and
+per phase, with a checksum of the final poses that must not change with the
+thread count:
+
+```sh
+cargo run --release -p voxel_stage --example physics_stress -- pile 3
+```
 
 `Scene::destruction_stats` returns `DestructionStats`: the impacts, failed
 voxels and bodies created by the last step.
