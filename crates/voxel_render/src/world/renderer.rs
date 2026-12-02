@@ -9,28 +9,25 @@ use crate::clouds::{CLOUD_SHADOW_SIZE, advance_cloud_offset};
 use crate::destination::{Backdrop, Output, PresentRect};
 use crate::device::Gpu;
 use crate::frame::{ExposureMode, ParticleLayer as Layer, RenderFrame, VoxelMemory};
-use crate::targets::{BLOOM_LEVELS, FROXEL_DIMS, Targets};
+use crate::targets::{BLOOM_LEVELS, Targets};
 use crate::uniforms::{
     FrameHistory, adapt_exposure, auto_exposure_factor, jitter_of, jittered_view_projection,
 };
 use crate::world::bindings::{Bindings, METER_BYTES, POST_SOURCE};
 
-use crate::weather::{COVER_MAP_SIZE, FLAG_COVER, FLAG_SHARP, FLAG_SURFACE, weather_flags};
+use crate::weather::{COVER_MAP_SIZE, FLAG_COVER, FLAG_SHARP, weather_flags};
 use crate::world::bindings::Resources;
 use crate::world::clouds::{CloudNoise, DETAIL_SIZE, SHAPE_SIZE, WEATHER_SIZE};
 use crate::world::debug::LinePass;
 use crate::world::foliage::FoliagePass;
 use crate::world::frame_buffers::{FrameBuffers, UploadOptions};
 use crate::world::particles::{ParticleBatch, ParticlePass};
-use crate::world::pipelines::{Pipelines, WORKGROUP_SIDE};
+use crate::world::pipelines::Pipelines;
 use crate::world::profile::{GpuProfile, Timings, ZoneRecorder};
 use crate::world::water::WaterPass;
 
-/// The a-trous step sizes of the two iterations.
-const ATROUS_ITERATIONS: usize = 2;
-
 /// How fast the auto focus eases toward the measured distance, per second.
-const FOCUS_SPEED: f32 = 6.0;
+const FOCUS_SPEED: f32 = 12.0;
 
 /// The longest motion blur streak as a share of the image height.
 const MAX_MOTION_SHARE: f32 = 0.04;
@@ -88,6 +85,11 @@ impl PostPlan {
     }
 }
 
+/// The most of a pixel's exposed brightness over the bloom threshold that
+/// blooms: a light source however bright adds as much glow as a surface this
+/// far over the threshold.
+const BLOOM_CEILING: f32 = 0.5;
+
 /// The block a bloom downsample level reads.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -96,8 +98,10 @@ struct BloomParams {
     threshold: f32,
     /// One on the level that extracts bright pixels.
     extract_bright: u32,
+    /// The most of a pixel's brightness over the threshold that blooms.
+    ceiling: f32,
     /// Padding to 16 bytes.
-    padding: [u32; 2],
+    padding: u32,
 }
 
 /// Where the exposure meter's readback stands.
@@ -283,6 +287,9 @@ impl WorldRenderer {
                 frame.delta_seconds,
                 &environment.auto_exposure,
             );
+            if std::env::var_os("METER_DEBUG").is_some() {
+                eprintln!("meter {average} exposure {}", self.history.auto_exposure);
+            }
         }
     }
 
@@ -487,37 +494,29 @@ impl WorldRenderer {
         );
     }
 
-    /// Records the fog passes: lighting the froxels into the history of
-    /// `parity`, then integrating them along each view ray.
+    /// Records the fog passes over the half resolution `extent`: tracing the
+    /// light the fog scatters, then smoothing it into the history of `parity`.
     fn record_fog(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         zones: &mut ZoneRecorder,
         bindings: &Bindings,
         parity: usize,
+        extent: (u32, u32),
     ) {
         let group = self.buffers.group();
-        let (width, height, depth) = FROXEL_DIMS;
-        zones.zone(encoder, "fog inject", |encoder, _| {
-            self.pipelines.fog_inject.dispatch_groups(
-                encoder,
-                group,
-                &bindings.fog_inject[parity],
-                None,
-                (
-                    width.div_ceil(WORKGROUP_SIDE),
-                    height.div_ceil(WORKGROUP_SIDE),
-                    depth,
-                ),
-            );
+        zones.zone(encoder, "fog light", |encoder, _| {
+            self.pipelines
+                .fog_light
+                .dispatch(encoder, group, &bindings.fog_light, None, extent);
         });
-        zones.zone(encoder, "fog integrate", |encoder, _| {
-            self.pipelines.fog_integrate.dispatch(
+        zones.zone(encoder, "fog denoise", |encoder, _| {
+            self.pipelines.fog_denoise.dispatch(
                 encoder,
                 group,
-                &bindings.fog_integrate[parity],
+                &bindings.fog_denoise[parity],
                 None,
-                (width, height),
+                extent,
             );
         });
     }
@@ -534,7 +533,8 @@ impl WorldRenderer {
             let contents = BloomParams {
                 threshold,
                 extract_bright: u32::from(level == 0),
-                padding: [0; 2],
+                ceiling: BLOOM_CEILING / auto_exposure_factor(environment, &self.history),
+                padding: 0,
             };
             gpu.queue
                 .write_buffer(&params.buffer, 0, bytemuck::bytes_of(&contents));
@@ -703,39 +703,23 @@ impl WorldRenderer {
                 (tiles_x, tiles_y, 1),
             );
         });
-        zones.zone(encoder, "lighting", |encoder, _| {
-            pipelines
-                .lighting
-                .dispatch(encoder, group, &bindings.lighting, None, full);
-        });
-        zones.zone(encoder, "visibility", |encoder, _| {
-            pipelines
-                .visibility
-                .dispatch(encoder, group, &bindings.visibility, None, visibility);
-        });
-        zones.zone(encoder, "temporal", |encoder, _| {
-            pipelines.temporal.dispatch(
+        zones.zone(encoder, "diffuse light", |encoder, _| {
+            pipelines.diffuse_light.dispatch(
                 encoder,
                 group,
-                &bindings.temporal[parity],
+                &bindings.diffuse_light,
                 None,
                 visibility,
             );
         });
-        zones.zone(encoder, "atrous", |encoder, _| {
-            for iteration in 0..ATROUS_ITERATIONS {
-                pipelines.atrous.dispatch(
-                    encoder,
-                    group,
-                    &bindings.atrous[iteration],
-                    Some(&bindings.atrous_params[iteration].group),
-                    visibility,
-                );
-            }
+        zones.zone(encoder, "denoise", |encoder, _| {
+            pipelines
+                .denoise
+                .dispatch(encoder, group, &bindings.denoise[parity], None, visibility);
         });
         if recording.fog {
             zones.zone(encoder, "fog", |encoder, zones| {
-                self.record_fog(encoder, zones, bindings, parity);
+                self.record_fog(encoder, zones, bindings, parity, visibility);
             });
         }
         if settings.clouds.enabled {
@@ -755,17 +739,15 @@ impl WorldRenderer {
                 );
             }
         });
-        if weather & FLAG_SURFACE != 0 {
-            zones.zone(encoder, "reflections", |encoder, _| {
-                pipelines.reflection.dispatch(
-                    encoder,
-                    group,
-                    &bindings.reflection,
-                    None,
-                    visibility,
-                );
-            });
-        }
+        zones.zone(encoder, "reflections", |encoder, _| {
+            pipelines.reflection.dispatch(
+                encoder,
+                group,
+                &bindings.reflection[parity],
+                None,
+                visibility,
+            );
+        });
         zones.zone(encoder, "water", |encoder, _| {
             self.water.record(
                 encoder,
@@ -926,6 +908,13 @@ impl WorldRenderer {
                 targets.bloom_extent(level),
             );
         }
+        self.pipelines.bloom_streak.dispatch(
+            encoder,
+            self.buffers.group(),
+            &bindings.bloom_streak,
+            None,
+            targets.bloom_extent(0),
+        );
     }
 
     /// Records the pass that tone maps the finished colour of `source` into

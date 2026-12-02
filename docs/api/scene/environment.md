@@ -139,15 +139,15 @@ planet and its air under the physical sky. The defaults are Earth.
 | `Color` | Ambient is the flat ambient colour. |
 | `Sky` | Ambient is averaged from the sky, gradient or physical, so changing the sky or moving a sun changes the fill light. Default. |
 
-With the `Sky` source the ambient light reaches a place only as far as the sky
-does. The renderer keeps, for the space around the camera, how much of the
-sky's light arrives at each point, straight from the sky or bounced off the
-world, and every ambient term is scaled by it: surfaces, fog, particles, water,
-glass and reflections. A cave is dark and gets darker with depth, the floor of
-a dense forest is dim, and a hole dug up to the surface lets light in over the
-next second or so. A sealed space receives no ambient light at all, so light it
-with a [light](light.md). Lightning is ambient light and is kept out the same
-way.
+With the `Sky` source the ambient light reaches a surface as far as the sky is
+open to it: the renderer traces ambient rays from every surface (see ambient
+occlusion below), so a crease is dark, a room behind a doorway dim, and a hole
+broken into a wall lets light in within a few frames. What no ambient ray is
+traced for, particles, water and glass, is scaled by a volume the renderer
+keeps around the camera of how much of the sky's light arrives at each point.
+Every surface also receives a faint constant light, so a sealed space is dim
+and not black; light it with a [light](light.md). Lightning is ambient light
+and is kept out the same way.
 
 With the `Color` source the ambient light is flat: it is the same everywhere,
 underground too, and only ambient occlusion darkens it.
@@ -156,9 +156,9 @@ underground too, and only ambient occlusion darkens it.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
-| `ambient_occlusion: bool` | `true` | Disabling skips the ambient rays entirely. With the `Sky` source a surface then takes the sky's light as it arrives in front of it, without contact shadows. |
-| `ambient_occlusion_distance: f32` | `2.4` | Ray length, clamped to [0.1, 50]. Shorter is cheaper and more contact-like. With the `Sky` source a hit dims the light by how near it is, so nothing further than this darkens a surface. |
-| `ambient_occlusion_intensity: f32` | `1` | Clamped to [0, 1]. 0 leaves ambient unoccluded by nearby surfaces. It never lifts the darkness of a cave: with the `Sky` source it only scales the contact shadows on top of the sky's light that reaches the surface. |
+| `ambient_occlusion: bool` | `true` | Disabling skips the ambient rays entirely: every surface then takes the ambient light in full, tilted only by which way it faces. |
+| `ambient_occlusion_distance: f32` | `2.4` | Ray length, clamped to [0.1, 50]. A ray that is stopped dims the light by how near the hit is as a share of this, so nothing further than this darkens a surface. A short distance darkens creases only; a long one, 20 m or so, also dims the ground under an overhang and the foot of a street between tall buildings. |
+| `ambient_occlusion_intensity: f32` | `1` | Clamped to [0, 1]. 0 leaves ambient unoccluded by nearby surfaces. |
 
 `Environment` (`values()`) names these `ao_enabled`, `ao_distance` and
 `ao_intensity`.
@@ -170,19 +170,22 @@ underground too, and only ambient occlusion darkens it.
 | `exposure: f32` | `1` | Multiplies the composited colour before tonemapping. In `Auto` mode it compensates the metered exposure instead. Clamped to at least 0.0001. |
 | `exposure_mode: ExposureMode` | `Manual` | |
 | `auto_exposure: AutoExposure` | see below | Clamps `minimum` and `key` to at least 0.0001, `maximum` to at least `minimum` and `speed` to at least 0. |
-| `tonemapper: Tonemapper` | `Aces` | |
+| `tonemapper: Tonemapper` | `Exponential` | |
+| `saturation: f32` | `1` | Mixes the exposed colour away from its grey: 0 is monochrome, above 1 more vivid. Clamped to [0, 4]. |
+| `color_balance: Color` | `{1, 1, 1}` | Multiplies the exposed colour before the tone curve. |
+| `gamma: f32` | `1` | The tone mapped colour is raised to `1 / gamma`: below 1 darkens the midtones, above brightens them. Clamped to [0.1, 4]. |
 
 | `ExposureMode` | Effect |
 | --- | --- |
 | `Manual` | The image is multiplied by `exposure`. Default. |
-| `Auto` | The renderer meters the log-average luminance of each frame and adapts towards an exposure that maps it to `key`, then multiplies by `exposure`. |
+| `Auto` | The renderer meters the brightness of each frame, mostly in the middle of the view, and adapts towards the exposure `key / brightness`, within `minimum` and `maximum`, then multiplies by `exposure`. |
 
 ```rust
 pub struct AutoExposure {
-    pub minimum: f32, // 0.125
-    pub maximum: f32, // 16.0
-    pub speed: f32,   // 2.0
-    pub key: f32,     // 0.18
+    pub minimum: f32, // 1.0
+    pub maximum: f32, // 5.0
+    pub speed: f32,   // 3.0
+    pub key: f32,     // 0.5
 }
 ```
 
@@ -190,8 +193,8 @@ pub struct AutoExposure {
 | --- | --- |
 | `minimum` | The smallest exposure adaptation reaches, for the brightest scenes. |
 | `maximum` | The largest, for the darkest. Keeping it low leaves night looking dark rather than lifted to daylight. |
-| `speed` | Per second, how quickly the exposure closes on its target, in log space. 0 freezes it. |
-| `key` | The brightness the average of the image is exposed to. 0.18 is photographic middle grey; lower gives a darker, moodier image, higher a brighter one. |
+| `speed` | Per second, how quickly the exposure closes on its target. 0 freezes it. |
+| `key` | The brightness the metered mean of the image is exposed to; lower gives a darker, moodier image, higher a brighter one. The mean is of the brightness itself, so a night lit by a few lamps meters as its lamps and stays dark between them. |
 
 Adaptation uses the frame's `delta_seconds`, so a headless run with a fixed
 step adapts the same way every time. Metering reads the previous frame, and the
@@ -200,7 +203,10 @@ compared against exposed colour, so the same threshold works by day and by
 night.
 
 Bloom is applied to temporally resolved HDR colour before exposure and tone
-mapping. A five-level half-resolution pyramid uses a soft brightness threshold.
+mapping. What a pixel's strongest channel lies over the threshold blooms, up
+to a fixed ceiling, so a lamp glows as much as a white wall in the sun and no
+light source floods the image; a five-level half-resolution pyramid blurs it
+and a faint sideways streak is mixed in.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
@@ -211,7 +217,8 @@ mapping. A five-level half-resolution pyramid uses a soft brightness threshold.
 | `Tonemapper` | Effect |
 | --- | --- |
 | `Linear` | No curve. Values above 1 clip. |
-| `Aces` | Narkowicz ACES fit, with its input scaled by 0.6, applied to each pixel's brightest channel and the pixel scaled by the result, so bright colours keep their hue at any intensity. Default. |
+| `Exponential` | `1 - exp(-c)` per channel: linear near black, with a shoulder that nears one and never clips, so bright colours fade toward white. Default. |
+| `Aces` | Narkowicz ACES fit, with its input scaled by 0.6, applied to each pixel's brightest channel and the pixel scaled by the result, so bright colours keep their hue at any intensity. |
 
 Because light energy is artistic rather than physical, exposure is the knob to
 reach for when a scene is too bright or too dark overall, and light energy is

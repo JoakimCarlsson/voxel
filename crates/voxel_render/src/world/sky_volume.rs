@@ -61,8 +61,13 @@ const PARAMS_STRIDE: u64 = 256;
 const SPREAD_SIDE: u32 = 4;
 
 /// Dispatches one frame records at most: a slab of entering cells per axis of
-/// each cascade, the update of them all and the spread over them all.
-const MAX_DISPATCHES: u64 = CASCADES as u64 * 3 + 2;
+/// each cascade, the cells the world changed around, the update of them all
+/// and the spread over them all.
+const MAX_DISPATCHES: u64 = CASCADES as u64 * 3 + 3;
+
+/// Cells of the finest cascade a frame traces again at most because the world
+/// changed around them; a larger change is left to the rolling update.
+const DIRTY_CELL_LIMIT: u64 = 4096;
 
 /// The furthest cell coordinate a cascade is placed at, which keeps cell
 /// arithmetic far from overflow wherever the camera is.
@@ -241,6 +246,27 @@ fn entering_cells(previous: Option<[i32; 3]>, base: [i32; 3]) -> Vec<Slab> {
     slabs
 }
 
+/// The cells of the finest cascade at `base` within a cell of the world
+/// bounds `changed`, lowest corner then highest: the cells whose light a hole
+/// blown into a wall there changes most. None when the bounds lie outside the
+/// cascade or cover more than [`DIRTY_CELL_LIMIT`] cells.
+fn dirty_cells(base: [i32; 3], changed: [Vec3; 2]) -> Option<Slab> {
+    let cell = cell_size(0);
+    let low = changed[0].to_array();
+    let high = changed[1].to_array();
+    let mut min = [0; 3];
+    let mut max = [0; 3];
+    for axis in 0..3 {
+        let first = (low[axis] / cell).floor().clamp(-CELL_LIMIT, CELL_LIMIT) as i32 - 1;
+        let last = (high[axis] / cell).floor().clamp(-CELL_LIMIT, CELL_LIMIT) as i32 + 2;
+        min[axis] = first.max(base[axis]);
+        max[axis] = last.min(base[axis] + DIMS[axis]);
+    }
+    let slab = Slab::between(min, max);
+    let cells: u64 = slab.size.iter().map(|&side| u64::from(side)).product();
+    (cells > 0 && cells <= DIRTY_CELL_LIMIT).then_some(slab)
+}
+
 /// The part that updates the share of `cascade` at `base` that frame `frame`
 /// is due: one cell of every block of the cascade's stride.
 fn update_part(cascade: usize, base: [i32; 3], frame: u32) -> Part {
@@ -265,11 +291,13 @@ fn update_part(cascade: usize, base: [i32; 3], frame: u32) -> Part {
 /// The blocks of the dispatches of frame `frame` for cascades at `bases` that
 /// were at `previous`: a fresh trace of the cells that entered each cascade,
 /// the coarsest cascade first, since each cascade reads the one after it, then
+/// the cells of the finest cascade the world `changed` around, if any, then
 /// one update of the frame's share of every cascade, then the spread.
 fn frame_passes(
     previous: Option<[[i32; 3]; CASCADES]>,
     bases: [[i32; 3]; CASCADES],
     frame: u32,
+    changed: Option<[Vec3; 2]>,
 ) -> Vec<PassParams> {
     let mut passes = Vec::new();
     for cascade in (0..CASCADES).rev() {
@@ -285,6 +313,17 @@ fn frame_passes(
             };
             passes.push(PassParams::of(&[part], true));
         }
+    }
+    if let Some(slab) = changed.and_then(|changed| dirty_cells(bases[0], changed)) {
+        let part = Part {
+            min: slab.min,
+            cascade: 0,
+            size: slab.size,
+            stride: 1,
+            phase: [0; 3],
+            padding: 0,
+        };
+        passes.push(PassParams::of(&[part], false));
     }
     let mut update = [Part::default(); CASCADES];
     for (cascade, part) in update.iter_mut().enumerate() {
@@ -402,9 +441,16 @@ impl SkyVolume {
 
     /// Plans the frame's work for a volume centred on `center` and writes
     /// what the pass reads; without a centre the volume is off, and the next
-    /// frame that has one traces all of it afresh. Returns what the shaders are
-    /// told of the volume.
-    pub fn prepare(&mut self, gpu: &Gpu, center: Option<Vec3>) -> SkyState {
+    /// frame that has one traces all of it afresh. `changed` is the world
+    /// bounds of what the world volume patched this frame, whose surroundings
+    /// are traced again at once instead of when their turn comes. Returns what
+    /// the shaders are told of the volume.
+    pub fn prepare(
+        &mut self,
+        gpu: &Gpu,
+        center: Option<Vec3>,
+        changed: Option<[Vec3; 2]>,
+    ) -> SkyState {
         self.steps.clear();
         let Some(center) = center else {
             self.bases = None;
@@ -414,7 +460,7 @@ impl SkyVolume {
         for (cascade, base) in bases.iter_mut().enumerate() {
             *base = cascade_base(center, cascade);
         }
-        for block in frame_passes(self.bases, bases, self.frame) {
+        for block in frame_passes(self.bases, bases, self.frame, changed) {
             let slot = self.steps.len() as u32;
             gpu.queue.write_buffer(
                 &self.params,
@@ -597,7 +643,7 @@ mod tests {
     #[test]
     fn first_frame_traces_coarse_cascades_first() {
         let bases = [[0; 3]; CASCADES];
-        let passes = frame_passes(None, bases, 0);
+        let passes = frame_passes(None, bases, 0, None);
         assert_eq!(passes.len(), CASCADES + 2);
         for (order, pass) in passes[..CASCADES].iter().enumerate() {
             assert_eq!((pass.count, pass.fresh, pass.spread), (1, 1, 0));
@@ -620,7 +666,7 @@ mod tests {
     #[test]
     fn still_frame_runs_one_update() {
         let bases = [[4, 8, -12]; CASCADES];
-        let passes = frame_passes(Some(bases), bases, 5);
+        let passes = frame_passes(Some(bases), bases, 5, None);
         assert_eq!(passes.len(), 2);
         let update = passes[0];
         let groups = update.groups();
@@ -635,8 +681,30 @@ mod tests {
             assert!(part.size[1] <= groups[1] * GROUP_SIDE);
         }
         let moved = [[0; 3]; CASCADES].map(|base: [i32; 3]| base.map(|cell| cell + 4));
-        let most = frame_passes(Some([[0; 3]; CASCADES]), moved, 0);
+        let hole = [Vec3::new(2.1, 2.1, 2.1), Vec3::new(3.4, 3.4, 3.4)];
+        let most = frame_passes(Some([[0; 3]; CASCADES]), moved, 0, Some(hole));
         assert!(most.len() as u64 <= MAX_DISPATCHES);
+    }
+
+    /// A change of the world is traced again at once in the cells of the
+    /// finest cascade around it, before the update, unless it lies outside
+    /// the cascade or is too large.
+    #[test]
+    fn changed_world_traces_the_cells_around_it() {
+        let bases = [[0; 3]; CASCADES];
+        let hole = [Vec3::new(2.1, 2.1, 2.1), Vec3::new(3.4, 3.4, 3.4)];
+        let passes = frame_passes(Some(bases), bases, 5, Some(hole));
+        assert_eq!(passes.len(), 3);
+        let dirty = passes[0];
+        assert_eq!((dirty.count, dirty.fresh, dirty.spread), (1, 0, 0));
+        assert_eq!(dirty.parts[0].min, [3; 3]);
+        assert_eq!(dirty.parts[0].size, [5; 3]);
+        assert_eq!(dirty.parts[0].stride, 1);
+
+        let outside = [Vec3::new(-90.0, 0.0, 0.0), Vec3::new(-80.0, 1.0, 1.0)];
+        assert_eq!(dirty_cells(bases[0], outside), None);
+        let everything = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(30.0, 15.0, 30.0)];
+        assert_eq!(dirty_cells(bases[0], everything), None);
     }
 
     /// The parameter block is laid out as the shader reads it.

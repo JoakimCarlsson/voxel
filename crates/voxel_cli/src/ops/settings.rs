@@ -255,19 +255,25 @@ const SETTINGS: &[SettingSpec] = &[
     }),
     choice(
         "environment.tonemapper",
-        &["linear", "aces"],
+        &["linear", "aces", "exponential"],
         |s| match s.environment.tonemapper {
             Tonemapper::Aces => "aces",
             Tonemapper::Linear => "linear",
+            Tonemapper::Exponential => "exponential",
         },
         |s, value| {
-            s.environment.tonemapper = if value == "aces" {
-                Tonemapper::Aces
-            } else {
-                Tonemapper::Linear
+            s.environment.tonemapper = match value {
+                "aces" => Tonemapper::Aces,
+                "linear" => Tonemapper::Linear,
+                _ => Tonemapper::Exponential,
             };
         },
     ),
+    float("environment.saturation", |s| &mut s.environment.saturation),
+    color("environment.color_balance", |s| {
+        &mut s.environment.color_balance
+    }),
+    float("environment.gamma", |s| &mut s.environment.gamma),
     boolean("environment.depth_of_field_enabled", |s| {
         &mut s.environment.depth_of_field.enabled
     }),

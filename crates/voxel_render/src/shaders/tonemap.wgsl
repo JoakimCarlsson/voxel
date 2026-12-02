@@ -1,5 +1,6 @@
-// The final pass: adds bloom and the sharp particle layer, applies exposure
-// and the tone curve, dithers and encodes sRGB, into a rectangle of the target
+// The final pass: adds bloom and the sharp particle layer, applies exposure,
+// saturation, the colour balance, the tone curve and the gamma scale, in that
+// order, dithers and encodes sRGB, into a rectangle of the target
 // that it fills by sampling the image bilinearly when the sizes differ. Needs
 // frame.wgsl, noise.wgsl, cover.wgsl, weather.wgsl and tonemap_curve.wgsl.
 
@@ -41,10 +42,15 @@ fn shade(px: vec2<i32>) -> vec3<f32> {
         let layer = textureLoad(weather_layer, px, 0);
         color = color * layer.a + layer.rgb;
     }
-    color *= frame.exposure;
+    color = max(color * frame.exposure, vec3<f32>(0.0));
+    let grey = dot(color, vec3<f32>(0.3, 0.5, 0.2));
+    color = max(mix(vec3<f32>(grey), color, frame.saturation), vec3<f32>(0.0)) * frame.color_balance;
     if (frame.tonemapper == TONEMAPPER_ACES) {
-        color = aces_preserving_hue(max(color, vec3<f32>(0.0)));
+        color = aces_preserving_hue(color);
+    } else if (frame.tonemapper == TONEMAPPER_EXPONENTIAL) {
+        color = exponential_curve(color);
     }
+    color = pow(color, vec3<f32>(frame.gamma_power));
     let step_size = max(0.0089 * pow(max(color, vec3<f32>(1e-4)), vec3<f32>(0.583)), vec3<f32>(0.0003));
     let dither = weather_unit3(vec3<i32>(px, i32(frame.frame_index & 7u)), 7u) - 0.5;
     return max(color + step_size * dither, vec3<f32>(0.0));

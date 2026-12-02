@@ -21,8 +21,10 @@ use crate::{clouds, weather};
 /// Most directional lights the sky model considers.
 pub const MAX_SKY_LIGHTS: usize = 4;
 
-/// Frames of history a temporally accumulated value keeps at most.
-pub const DEFAULT_HISTORY_LIMIT: u32 = 32;
+/// Frames of history a temporally accumulated value keeps at most. Short, so
+/// that a shadow that moves is followed within a few frames; the spatial
+/// filter after it does most of the smoothing.
+pub const DEFAULT_HISTORY_LIMIT: u32 = 8;
 
 /// Ambient occlusion rays per half resolution pixel.
 const AMBIENT_OCCLUSION_RAYS: u32 = 2;
@@ -239,8 +241,8 @@ pub struct FrameUniforms {
     pub bloom_threshold: f32,
     /// Bloom strength.
     pub bloom_intensity: f32,
-    /// Padding.
-    pub bloom_pad: u32,
+    /// The power the tone mapped colour is raised to: one over the gamma scale.
+    pub gamma_power: f32,
     /// One for the physical sky.
     pub sky_model: u32,
     /// Sky haze.
@@ -395,9 +397,13 @@ pub struct FrameUniforms {
     pub sky_cascades: u32,
     /// Padding.
     pub sky_light_pad: [u32; 2],
+    /// The colour the exposed image is multiplied by.
+    pub color_balance: [f32; 3],
+    /// How much of its colour the exposed image keeps.
+    pub saturation: f32,
 }
 
-const _: () = assert!(size_of::<FrameUniforms>() == 1072);
+const _: () = assert!(size_of::<FrameUniforms>() == 1088);
 
 /// The value of the Halton sequence at `index` in `base`.
 fn halton(mut index: u32, base: u32) -> f32 {
@@ -498,16 +504,18 @@ pub fn auto_exposure_factor(environment: &Environment<'_>, history: &FrameHistor
     }
 }
 
-/// Moves auto exposure toward the metered target, snapping to it when none
-/// exists yet.
+/// Moves auto exposure toward the exposure that brings the metered
+/// `brightness` of the image to the key, within the limits, by the share of
+/// the way the speed gives for `delta_seconds`; snaps to it when none exists
+/// yet.
 pub fn adapt_exposure(
     current: f32,
-    average_log_luminance: f32,
+    brightness: f32,
     delta_seconds: f32,
     settings: &AutoExposure,
 ) -> f32 {
     let target = select_clamp(
-        settings.key / average_log_luminance.exp(),
+        settings.key / select_max(brightness, 1e-6),
         settings.minimum,
         settings.maximum,
     );
@@ -515,7 +523,7 @@ pub fn adapt_exposure(
         return target;
     }
     let blend = 1.0 - (-settings.speed * select_max(delta_seconds, 0.0)).exp();
-    lerp(current.ln(), target.ln(), blend).exp()
+    lerp(current, target, blend)
 }
 
 /// `std::lerp` for finite values: exact at both ends and monotonic between.
@@ -584,6 +592,9 @@ impl FrameUniforms {
         uniforms.exposure = environment.exposure * exposure_factor;
         uniforms.sky_ground = environment.sky_ground.to_vec3().to_array();
         uniforms.tonemapper = environment.tonemapper as u32;
+        uniforms.saturation = environment.saturation;
+        uniforms.color_balance = environment.color_balance.to_vec3().to_array();
+        uniforms.gamma_power = 1.0 / select_max(environment.gamma, 0.1);
         uniforms.extent = [frame.extent.width, frame.extent.height];
         uniforms.grid_count = counts.grids;
         uniforms.history_limit = history.history_limit;

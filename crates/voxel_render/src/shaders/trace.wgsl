@@ -378,37 +378,65 @@ fn world_level_extent(level: u32) -> vec3<u32> {
     return max((frame.world_dims + (step - 1u)) / step, vec3<u32>(1u));
 }
 
-fn world_occupied(level: u32, cell: vec3<i32>) -> bool {
+// The word of occupancy level `level` that holds `cell` of that level: for
+// level zero a bit per id cell under it that is occupied and, eight bits up,
+// a bit per one that is exact; for the others nonzero where anything lies
+// under it.
+fn world_level_word(level: u32, cell: vec3<i32>) -> u32 {
     let extent = world_level_extent(level);
     let c = vec3<u32>(cell);
-    return world_cells[frame.world_offsets[level] + c.x + extent.x * (c.y + extent.y * c.z)] != 0u;
+    return world_cells[world_level_offset(level) + c.x + extent.x * (c.y + extent.y * c.z)];
 }
 
-// The side of the empty block that holds `cell`, or zero when its cell is occupied.
-fn world_empty_block(cell: vec3<i32>) -> i32 {
-    if (!world_occupied(3u, cell >> vec3<u32>(4u))) {
-        return 16;
+// Where the words of occupancy level `level` start: the frame names the
+// first four levels, and each level above follows the one below it.
+fn world_level_offset(level: u32) -> u32 {
+    if (level < 4u) {
+        return frame.world_offsets[level];
     }
-    if (!world_occupied(2u, cell >> vec3<u32>(3u))) {
-        return 8;
+    var offset = frame.world_offsets[3];
+    for (var below = 3u; below < level; below++) {
+        let extent = world_level_extent(below);
+        offset += extent.x * extent.y * extent.z;
     }
-    if (!world_occupied(1u, cell >> vec3<u32>(2u))) {
-        return 4;
+    return offset;
+}
+
+// The hit of a ray that entered `cell` of the world volume, an exact cell of
+// grid `g`, by the world face `face` at `t`: the voxel of the grid at the
+// cell's centre, and the face in the grid's own axes.
+fn exact_cell_hit(g: u32, cell: vec3<i32>, face: u32, t: f32) -> Hit {
+    let rec = grids[g];
+    let centre = frame.world_origin + (vec3<f32>(cell) + 0.5) * frame.voxel_size;
+    let voxel = vec3<i32>(floor(world_to_grid(rec, centre - rec.origin) / frame.voxel_size));
+    let normal = world_to_grid(rec, face_normal(face));
+    let size = abs(normal);
+    var axis = 2u;
+    if (size.x > size.y && size.x > size.z) {
+        axis = 0u;
+    } else if (size.y > size.z) {
+        axis = 1u;
     }
-    if (!world_occupied(0u, cell >> vec3<u32>(1u))) {
-        return 2;
-    }
-    return 0;
+    let grid_face = axis * 2u + select(1u, 0u, normal[axis] > 0.0);
+    return Hit(t, g, material_at(rec, voxel), grid_face);
 }
 
 // Walks the world volume along a ray and traces the grid of each occupied
-// cell, stopping at the first hit.
+// cell, stopping at the first hit. The walk remembers the blocks of each
+// level it found occupied and the level zero word it read last, so stepping
+// from cell to cell inside them reads nothing, and it leaves empty space in
+// blocks of two to sixty-four cells. A cell flagged exact is one opaque voxel
+// of its grid, so the ray stops at the cell itself instead of walking the
+// grid: with `any_hit` the hit names the distance and no material, and
+// otherwise the voxel's material and the face the ray entered the cell by as
+// well. The grid the ray starts on is always walked, from `self_origin`.
 fn world_trace_volume_hit(
     origin: vec3<f32>,
     self_origin: vec3<f32>,
     direction: vec3<f32>,
     t_max: f32,
     self_grid: u32,
+    any_hit: bool,
     closest: ptr<function, Hit>,
 ) -> bool {
     *closest = empty_hit(t_max, NO_GRID);
@@ -435,18 +463,65 @@ fn world_trace_volume_hit(
     var cell = clamp(vec3<i32>(floor(o + dir * t_entry)), vec3<i32>(0), vec3<i32>(bounds) - 1);
     var t_next = (vec3<f32>(cell) + max(vec3<f32>(step_dir), vec3<f32>(0.0)) - o) * inv;
     var cleared = vec4<u32>(NO_GRID);
+    var face = 0u;
+    var open_coarse = vec3<i32>(-1);
+    var open_middle = vec3<i32>(-1);
+    var word_cell = vec3<i32>(-1);
+    var word = 0u;
     let max_steps = frame.world_dims.x + frame.world_dims.y + frame.world_dims.z;
     for (var i = 0u; i < max_steps; i++) {
         trace_steps += 1u;
         if (t >= t_exit) {
             return false;
         }
-        let block = world_empty_block(cell);
+        var block = 0;
+        let coarse = cell >> vec3<u32>(4u);
+        if (any(coarse != open_coarse)) {
+            if (world_level_word(3u, coarse) == 0u) {
+                block = 16;
+                if (world_level_word(4u, cell >> vec3<u32>(5u)) == 0u) {
+                    block = select(32, 64, world_level_word(5u, cell >> vec3<u32>(6u)) == 0u);
+                }
+            } else {
+                open_coarse = coarse;
+            }
+        }
+        let middle = cell >> vec3<u32>(3u);
+        if (block == 0 && any(middle != open_middle)) {
+            if (world_level_word(2u, middle) == 0u) {
+                block = 8;
+            } else {
+                open_middle = middle;
+            }
+        }
+        let fine = cell >> vec3<u32>(1u);
+        if (block == 0 && any(fine != word_cell)) {
+            if (world_level_word(1u, cell >> vec3<u32>(2u)) == 0u) {
+                block = 4;
+            } else {
+                word = world_level_word(0u, fine);
+                word_cell = fine;
+            }
+        }
+        if (block == 0 && word == 0u) {
+            block = 2;
+        }
         if (block == 0) {
-            let c = vec3<u32>(cell);
-            let id = world_cells[c.x + frame.world_dims.x * (c.y + frame.world_dims.y * c.z)];
-            if (id != 0u) {
-                let g = id - 1u;
+            let child = cell & vec3<i32>(1);
+            let bits = word >> u32(child.x + 2 * child.y + 4 * child.z);
+            if ((bits & 1u) != 0u) {
+                let exact = (bits & 0x100u) != 0u;
+                if (exact && any_hit) {
+                    *closest = Hit(t * frame.voxel_size, NO_GRID, 0u, face);
+                    return true;
+                }
+                let c = vec3<u32>(cell);
+                let id = world_cells[c.x + frame.world_dims.x * (c.y + frame.world_dims.y * c.z)];
+                let g = (id & WORLD_CELL_ID_MASK) - 1u;
+                if (exact) {
+                    *closest = exact_cell_hit(g, cell, face, t * frame.voxel_size);
+                    return true;
+                }
                 if (!any(cleared == vec4<u32>(g))) {
                     let start = select(origin, self_origin, g == self_grid);
                     var hit = empty_hit(t_max, g);
@@ -461,7 +536,8 @@ fn world_trace_volume_hit(
             let lo = vec3<f32>((cell / block) * block);
             let hi = lo + f32(block);
             let t_out = max((lo - o) * inv, (hi - o) * inv);
-            let block_exit = min(min(t_out.x, t_out.y), t_out.z) + 1e-4;
+            let exit_axis = min_axis(t_out);
+            let block_exit = t_out[exit_axis] + 1e-4;
             if (block_exit > t) {
                 t = block_exit;
                 if (t >= t_exit) {
@@ -472,6 +548,7 @@ fn world_trace_volume_hit(
                     return false;
                 }
                 t_next = (vec3<f32>(cell) + max(vec3<f32>(step_dir), vec3<f32>(0.0)) - o) * inv;
+                face = face_of(exit_axis, step_dir[exit_axis]);
                 continue;
             }
         }
@@ -479,6 +556,7 @@ fn world_trace_volume_hit(
         t = t_next[axis];
         cell[axis] += step_dir[axis];
         t_next[axis] += t_delta[axis];
+        face = face_of(axis, step_dir[axis]);
         if (cell[axis] < 0 || cell[axis] >= i32(bounds[axis])) {
             return false;
         }
@@ -529,7 +607,7 @@ fn world_trace_any_hit(
     if (frame.world_enabled == 0u) {
         return false;
     }
-    if (world_trace_volume_hit(origin, self_origin, direction, t_max, self_grid, found)) {
+    if (world_trace_volume_hit(origin, self_origin, direction, t_max, self_grid, true, found)) {
         return true;
     }
     if (frame.fallback_grid_count != 0u) {
@@ -558,7 +636,7 @@ fn world_trace_closest(origin: vec3<f32>, direction: vec3<f32>, t_max: f32, clos
     if (frame.world_enabled == 0u) {
         return false;
     }
-    var found = world_trace_volume_hit(origin, origin, direction, t_max, NO_GRID, closest);
+    var found = world_trace_volume_hit(origin, origin, direction, t_max, NO_GRID, false, closest);
     if (frame.fallback_grid_count != 0u
         && indexes_trace(origin, origin, direction, NO_GRID, false, false, closest)) {
         found = true;
@@ -574,7 +652,7 @@ fn world_trace_bricks(origin: vec3<f32>, direction: vec3<f32>, t_max: f32, close
     if (frame.world_enabled == 0u) {
         return false;
     }
-    var found = world_trace_volume_hit(origin, origin, direction, t_max, NO_GRID, closest);
+    var found = world_trace_volume_hit(origin, origin, direction, t_max, NO_GRID, false, closest);
     if (frame.fallback_grid_count != 0u
         && indexes_trace(origin, origin, direction, NO_GRID, false, true, closest)) {
         found = true;

@@ -10,8 +10,9 @@ use crate::world::pipelines::Pipelines;
 /// Bytes of the exposure meter: the log luminance and a valid marker.
 pub const METER_BYTES: u64 = 8;
 
-/// Bytes of the auto focus: the inverse focus distance and a measured marker.
-const FOCUS_BYTES: u64 = 8;
+/// Bytes of the auto focus: the inverse distance of the near end of the
+/// focus, a measured marker, the inverse distance of the far end, and padding.
+const FOCUS_BYTES: u64 = 16;
 
 /// The index of the groups that read the post colour among those that read
 /// the finished colour, which are otherwise indexed by frame parity.
@@ -67,16 +68,10 @@ pub struct Resources<'a> {
 pub struct Bindings {
     /// For the light cluster pass.
     pub light_cluster: wgpu::BindGroup,
-    /// For the lighting pass.
-    pub lighting: wgpu::BindGroup,
-    /// For the visibility pass.
-    pub visibility: wgpu::BindGroup,
-    /// For the temporal pass, by frame parity.
-    pub temporal: [wgpu::BindGroup; 2],
-    /// For the a-trous iterations: filter B to A, then A to B.
-    pub atrous: [wgpu::BindGroup; 2],
-    /// The step size of each a-trous iteration.
-    pub atrous_params: [Params; 2],
+    /// For the diffuse light pass.
+    pub diffuse_light: wgpu::BindGroup,
+    /// For the light denoiser, by frame parity.
+    pub denoise: [wgpu::BindGroup; 2],
     /// For the composite.
     pub composite: wgpu::BindGroup,
     /// For the glass resolve.
@@ -105,10 +100,12 @@ pub struct Bindings {
     pub bloom_params: Vec<Params>,
     /// For each bloom upsample level.
     pub bloom_up: Vec<wgpu::BindGroup>,
+    /// For the bloom streak.
+    pub bloom_streak: wgpu::BindGroup,
     /// For the cover map pass.
     pub cover_map: wgpu::BindGroup,
-    /// For the reflection pass.
-    pub reflection: wgpu::BindGroup,
+    /// For the reflection pass, by frame parity.
+    pub reflection: [wgpu::BindGroup; 2],
     /// For the cloud noise generation.
     pub cloud_noise: wgpu::BindGroup,
     /// The mode and size of each noise generation: shape, detail, weather.
@@ -119,10 +116,10 @@ pub struct Bindings {
     pub cloud_march: wgpu::BindGroup,
     /// For the cloud resolve, by frame parity.
     pub cloud_resolve: [wgpu::BindGroup; 2],
-    /// For the fog froxel injection, by frame parity.
-    pub fog_inject: [wgpu::BindGroup; 2],
-    /// For the fog integration, by frame parity.
-    pub fog_integrate: [wgpu::BindGroup; 2],
+    /// For the fog light pass.
+    pub fog_light: wgpu::BindGroup,
+    /// For the fog denoiser, by frame parity.
+    pub fog_denoise: [wgpu::BindGroup; 2],
     /// For the tone map, by finished colour source.
     pub tonemap: [wgpu::BindGroup; 3],
     /// The exposure meter's output.
@@ -148,64 +145,37 @@ impl Bindings {
         } = resources;
         let device = &gpu.device;
         let t = targets;
-        let lighting = texture_group(
-            device,
-            "lighting",
-            pipelines.lighting.layout(),
-            &[
-                &t.position.view,
-                &t.surface.view,
-                &t.material.view,
-                &t.irradiance.view,
-                &t.specular.view,
-            ],
-        );
+
         let light_cluster = texture_group(
             device,
             "light cluster",
             pipelines.light_cluster.layout(),
             &[&t.position.view],
         );
-        let visibility = textures_and_buffer_group(
+        let diffuse_light = textures_and_buffer_group(
             device,
-            "visibility",
-            pipelines.visibility.layout(),
-            &[
-                &t.position.view,
-                &t.surface.view,
-                &t.material.view,
-                &t.visibility_noisy.view,
-            ],
+            "diffuse light",
+            pipelines.diffuse_light.layout(),
+            &[&t.position.view, &t.surface.view, &t.light_noisy.view],
             ray_stats,
         );
-        let temporal = [0, 1].map(|parity| {
+        let denoise = [0, 1].map(|parity| {
             texture_group(
                 device,
-                "temporal",
-                pipelines.temporal.layout(),
+                "denoise",
+                pipelines.denoise.layout(),
                 &[
                     &t.position.view,
                     &t.surface.view,
-                    &t.visibility_noisy.view,
-                    &t.history_visibility.previous(parity).view,
-                    &t.history_meta.previous(parity).view,
-                    &t.history_visibility.current(parity).view,
-                    &t.history_meta.current(parity).view,
-                    &t.filter_b.view,
+                    &t.light_noisy.view,
+                    &t.light_history.previous(parity).view,
+                    &t.light_history_meta.previous(parity).view,
+                    &t.light_history.current(parity).view,
+                    &t.light_history_meta.current(parity).view,
+                    &t.light.view,
                 ],
             )
         });
-        let atrous =
-            [(&t.filter_b, &t.filter_a), (&t.filter_a, &t.filter_b)].map(|(input, output)| {
-                texture_group(
-                    device,
-                    "atrous",
-                    pipelines.atrous.layout(),
-                    &[&input.view, &output.view, &t.position.view, &t.surface.view],
-                )
-            });
-        let atrous_params = [1i32, 2]
-            .map(|step| Params::new(gpu, pipelines, 16, bytemuck::bytes_of(&[step, 0, 0, 0])));
         let composite = texture_group(
             device,
             "composite",
@@ -214,9 +184,7 @@ impl Bindings {
                 &t.position.view,
                 &t.albedo.view,
                 &t.material.view,
-                &t.irradiance.view,
-                &t.specular.view,
-                &t.filter_b.view,
+                &t.light.view,
                 &t.surface.view,
                 &t.particles.view,
                 &t.fog_light.view,
@@ -231,17 +199,22 @@ impl Bindings {
             ],
         );
         let cover_map = texture_group(device, "cover map", pipelines.cover_map.layout(), &[cover]);
-        let reflection = texture_group(
-            device,
-            "reflection",
-            pipelines.reflection.layout(),
-            &[
-                &t.position.view,
-                &t.surface.view,
-                &t.material.view,
-                &t.reflection.view,
-            ],
-        );
+        let reflection = [0, 1].map(|parity| {
+            texture_group(
+                device,
+                "reflection",
+                pipelines.reflection.layout(),
+                &[
+                    &t.position.view,
+                    &t.surface.view,
+                    &t.material.view,
+                    &t.light.view,
+                    &t.reflection_history.previous(parity).view,
+                    &t.reflection_history.current(parity).view,
+                    &t.reflection.view,
+                ],
+            )
+        });
         let glass_resolve = texture_group(
             device,
             "glass resolve",
@@ -417,33 +390,40 @@ impl Bindings {
                 )
             })
             .collect();
+        let bloom_streak = texture_group(
+            device,
+            "bloom streak",
+            pipelines.bloom_streak.layout(),
+            &[&t.bloom_up[0].view, &t.bloom_streak.view],
+        );
         let tonemap = finished.map(|source| {
             textures_and_buffer_group(
                 device,
                 "tonemap",
                 &pipelines.tonemap_layout,
-                &[source, &t.bloom_up[0].view, &t.weather_layer.view],
+                &[source, &t.bloom_streak.view, &t.weather_layer.view],
                 present,
             )
         });
-        let fog_inject = [0, 1].map(|parity| {
+        let fog_light = texture_group(
+            device,
+            "fog light",
+            pipelines.fog_light.layout(),
+            &[&t.position.view, &t.fog_noisy.view],
+        );
+        let fog_denoise = [0, 1].map(|parity| {
             texture_group(
                 device,
-                "fog inject",
-                pipelines.fog_inject.layout(),
+                "fog denoise",
+                pipelines.fog_denoise.layout(),
                 &[
-                    &t.fog_froxels.previous(parity).view,
-                    &t.fog_froxels.current(parity).view,
                     &t.position.view,
+                    &t.surface.view,
+                    &t.fog_noisy.view,
+                    &t.fog_history.previous(parity).view,
+                    &t.fog_history.current(parity).view,
+                    &t.fog_light.view,
                 ],
-            )
-        });
-        let fog_integrate = [0, 1].map(|parity| {
-            texture_group(
-                device,
-                "fog integrate",
-                pipelines.fog_integrate.layout(),
-                &[&t.fog_froxels.current(parity).view, &t.fog_light.view],
             )
         });
         let cloud_noise = texture_group(
@@ -528,13 +508,10 @@ impl Bindings {
             cloud_shadow,
             cloud_march,
             cloud_resolve,
-            fog_inject,
-            fog_integrate,
-            lighting,
-            visibility,
-            temporal,
-            atrous,
-            atrous_params,
+            fog_light,
+            fog_denoise,
+            diffuse_light,
+            denoise,
             composite,
             glass_resolve,
             disocclusion,
@@ -549,6 +526,7 @@ impl Bindings {
             bloom_down,
             bloom_params,
             bloom_up,
+            bloom_streak,
             tonemap,
             meter,
             meter_readback,
