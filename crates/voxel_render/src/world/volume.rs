@@ -1,7 +1,7 @@
 //! The world volume: one grid id per voxel sized cell over a box of the world,
-//! and four occupancy levels over it, each a 2x2x2 reduction of the one below.
+//! and six occupancy levels over it, each a 2x2x2 reduction of the one below.
 //! Shadow, occlusion and reflection rays walk it and skip empty space two to
-//! sixteen cells at a time, then test only the grids the cells name.
+//! sixty-four cells at a time, then test only the grids the cells name.
 //!
 //! The cells live in one storage buffer: the ids, then the occupancy levels.
 //! Compute passes fill it. A frame in which no grid changed touches nothing; a
@@ -12,9 +12,10 @@
 mod regions;
 
 use bytemuck::{Pod, Zeroable};
+use voxel_math::Vec3;
 
 use crate::device::Gpu;
-use crate::frame::WorldVolume as Placement;
+use crate::frame::{VOXEL_SIZE_METERS, WorldVolume as Placement};
 use crate::grid_table::GridRecord;
 use crate::world::grow_buffer::{self, GrowBuffer};
 use crate::world::layout::{layout, storage_buffer, uniform_buffer};
@@ -25,7 +26,11 @@ pub use regions::{GridKey, Tracker, Update, grid_fits};
 use regions::CellBox;
 
 /// Occupancy levels over the ids.
-pub const OCCUPANCY_LEVELS: usize = 4;
+pub const OCCUPANCY_LEVELS: usize = 6;
+
+/// Occupancy levels whose offsets the frame uniforms carry; the shaders work
+/// out the offsets of the levels above from the extents.
+pub const UNIFORM_LEVELS: usize = 4;
 
 /// Threads along one side of a volume workgroup.
 const GROUP_SIDE: u32 = 4;
@@ -88,12 +93,13 @@ fn level_words(dims: [u32; 3]) -> [u64; OCCUPANCY_LEVELS + 1] {
     words
 }
 
-/// The word offset of each occupancy level in the buffer, the ids being first.
-pub fn occupancy_offsets(dims: [u32; 3]) -> [u32; OCCUPANCY_LEVELS] {
+/// The word offset of each of the first [`UNIFORM_LEVELS`] occupancy levels
+/// in the buffer, the ids being first.
+pub fn occupancy_offsets(dims: [u32; 3]) -> [u32; UNIFORM_LEVELS] {
     let words = level_words(dims);
-    let mut offsets = [0; OCCUPANCY_LEVELS];
+    let mut offsets = [0; UNIFORM_LEVELS];
     let mut next = words[0];
-    for level in 0..OCCUPANCY_LEVELS {
+    for level in 0..UNIFORM_LEVELS {
         offsets[level] = next as u32;
         next += words[level + 1];
     }
@@ -131,6 +137,9 @@ pub struct Cells {
     group: wgpu::BindGroup,
     /// The dispatches the frame being recorded runs.
     steps: Vec<Step>,
+    /// The world bounds of the cells this frame patches, lowest corner then
+    /// highest; none when nothing changed or all of the volume is rebuilt.
+    changed: Option<[Vec3; 2]>,
 }
 
 impl Cells {
@@ -190,6 +199,7 @@ impl Cells {
             candidates,
             group,
             steps: Vec::new(),
+            changed: None,
         }
     }
 
@@ -250,14 +260,23 @@ impl Cells {
         }
         let update = self.tracker.update(placement, grids, records);
         self.dims = dims;
+        self.changed = patched_bounds(&update, placement);
         self.steps = self.plan(gpu, &update, grids.len() as u32);
         replaced
+    }
+
+    /// The world bounds of the cells the frame being recorded patches, lowest
+    /// corner then highest; none when nothing changed or all of the volume is
+    /// rebuilt.
+    pub fn changed(&self) -> Option<[Vec3; 2]> {
+        self.changed
     }
 
     /// Stops using the volume, so the next volume rebuilds.
     pub fn release(&mut self) {
         self.tracker.reset();
         self.steps.clear();
+        self.changed = None;
         self.dims = [0; 3];
     }
 
@@ -352,6 +371,30 @@ impl Cells {
             pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
         }
     }
+}
+
+/// The world bounds of the regions `update` patches in a volume at
+/// `placement`, lowest corner then highest; none unless it is a patch.
+fn patched_bounds(update: &Update, placement: &Placement) -> Option<[Vec3; 2]> {
+    let Update::Patch { regions, .. } = update else {
+        return None;
+    };
+    let first = regions.first()?.cells;
+    let (mut min, mut max) = (first.min, first.max);
+    for region in regions {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(region.cells.min[axis]);
+            max[axis] = max[axis].max(region.cells.max[axis]);
+        }
+    }
+    let corner = |cell: [i32; 3]| {
+        Vec3::new(
+            placement.origin.x + cell[0] as f32 * VOXEL_SIZE_METERS,
+            placement.origin.y + cell[1] as f32 * VOXEL_SIZE_METERS,
+            placement.origin.z + cell[2] as f32 * VOXEL_SIZE_METERS,
+        )
+    };
+    Some([corner(min), corner(max)])
 }
 
 /// The downsample dispatches that rebuild every occupancy level over `boxes` of

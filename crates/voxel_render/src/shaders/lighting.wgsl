@@ -1,10 +1,20 @@
 // Light falloff and the GGX specular lobe.
 
-// Inverse square falloff times a smooth window that reaches zero at the light range.
+// The light every surface receives whatever hides the sky from it, per unit
+// of surface colour, so that a closed room is dim and not black.
+const CONSTANT_LIGHT: vec3<f32> = vec3<f32>(0.00275, 0.003, 0.00325);
+
+// What the squared distance to a local light is taken as at the least, added
+// to it: half a metre, so that a surface a hand from a lamp is bright
+// and not blown out.
+const LIGHT_NEAR_SQUARED: f32 = 0.25;
+
+// Inverse square falloff, softened by LIGHT_NEAR_SQUARED beside the light,
+// times a smooth window that reaches zero at the light range.
 fn windowed_inverse_square(distance_squared: f32, inv_range_sq: f32) -> f32 {
     let factor = distance_squared * inv_range_sq;
     let window = max(1.0 - factor * factor, 0.0);
-    return window * window / max(distance_squared, 1e-4);
+    return window * window / (distance_squared + LIGHT_NEAR_SQUARED);
 }
 
 // Squared, clamped linear ramp of the cosine angle between the outer and inner cone edges.

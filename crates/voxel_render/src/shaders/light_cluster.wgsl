@@ -1,15 +1,24 @@
 // Finds which lights reach each 8x8 pixel tile of the screen: a tile's lights
-// are the bits of its words, set for every light whose range touches the box
-// around the tile's visible surfaces. Needs frame.wgsl.
+// are the bits of its words, set for every light whose range touches the
+// stretch of the view rays of the tile from the camera to the furthest
+// surface it shows, or as far as the fog reaches where it shows the sky. That
+// holds every light that reaches a surface of the tile and every light the
+// fog in front of it scatters. Needs frame.wgsl.
 
 @group(0) @binding(9) var<storage, read_write> clusters: array<atomic<u32>>;
 @group(1) @binding(0) var gbuffer_position: texture_2d<f32>;
 
 const TILE_THREADS: u32 = 64u;
 
-var<workgroup> tile_min: array<vec3<f32>, 64>;
-var<workgroup> tile_max: array<vec3<f32>, 64>;
-var<workgroup> tile_any: array<u32, 64>;
+// Pixels from the middle of a tile to the corner the cone around its rays
+// passes through, a little beyond the tile's own corner.
+const TILE_CONE_PIXELS: i32 = 5;
+
+// How much wider than measured the cone counts, and the slack in metres on top.
+const TILE_CONE_SLACK: f32 = 1.1;
+const TILE_CONE_MARGIN: f32 = 0.05;
+
+var<workgroup> tile_far: array<f32, 64>;
 
 @compute @workgroup_size(8, 8, 1)
 fn main(
@@ -17,27 +26,21 @@ fn main(
     @builtin(workgroup_id) group_id: vec3<u32>,
     @builtin(local_invocation_index) local: u32,
 ) {
-    var lo = vec3<f32>(1e30);
-    var hi = vec3<f32>(-1e30);
-    var any_hit = 0u;
+    var far = 0.0;
     if (all(thread_id.xy < frame.extent)) {
-        let position = textureLoad(gbuffer_position, vec2<i32>(thread_id.xy), 0);
-        if (position.w > 0.0) {
-            lo = position.xyz;
-            hi = position.xyz;
-            any_hit = 1u;
+        let distance = textureLoad(gbuffer_position, vec2<i32>(thread_id.xy), 0).w;
+        if (distance > 0.0) {
+            far = distance;
+        } else if (frame.fog_enabled != 0u) {
+            far = frame.fog_distance;
         }
     }
-    tile_min[local] = lo;
-    tile_max[local] = hi;
-    tile_any[local] = any_hit;
+    tile_far[local] = far;
     workgroupBarrier();
 
     for (var stride = TILE_THREADS / 2u; stride > 0u; stride >>= 1u) {
         if (local < stride) {
-            tile_min[local] = min(tile_min[local], tile_min[local + stride]);
-            tile_max[local] = max(tile_max[local], tile_max[local + stride]);
-            tile_any[local] |= tile_any[local + stride];
+            tile_far[local] = max(tile_far[local], tile_far[local + stride]);
         }
         workgroupBarrier();
     }
@@ -50,18 +53,22 @@ fn main(
     storageBarrier();
     workgroupBarrier();
 
-    if (tile_any[0] == 0u) {
+    let reach = tile_far[0];
+    if (reach <= 0.0) {
         return;
     }
-    let bounds_min = tile_min[0];
-    let bounds_max = tile_max[0];
+    let middle = vec2<i32>(group_id.xy * 8u) + 4;
+    let axis = pixel_ray(middle);
+    let edge = pixel_ray(middle + TILE_CONE_PIXELS);
     for (var i = local; i < frame.light_count; i += TILE_THREADS) {
         let light = lights[i];
         var touches = true;
         if (light.kind != KIND_DIRECTIONAL) {
-            let closest = clamp(light.position, bounds_min, bounds_max);
-            let delta = light.position - closest;
-            touches = dot(delta, delta) <= light.range * light.range;
+            let along = clamp(dot(light.position - axis.origin, axis.direction), 0.0, reach);
+            let nearest = axis.origin + axis.direction * along;
+            let width = length(edge.origin + edge.direction * along - nearest);
+            touches = distance(nearest, light.position)
+                <= light.range + width * TILE_CONE_SLACK + TILE_CONE_MARGIN;
         }
         if (touches) {
             atomicOr(&clusters[base + (i >> 5u)], 1u << (i & 31u));

@@ -140,7 +140,11 @@ impl SceneEnvironment {
         values.tonemapper = match settings.tonemapper {
             doc::Tonemapper::Linear => Tonemapper::Linear,
             doc::Tonemapper::Aces => Tonemapper::Aces,
+            doc::Tonemapper::Exponential => Tonemapper::Exponential,
         };
+        values.saturation = select_clamp(settings.saturation, 0.0, 4.0);
+        values.color_balance = color(settings.color_balance);
+        values.gamma = select_clamp(settings.gamma, 0.1, 4.0);
         values.depth_of_field = depth_of_field(&settings.depth_of_field);
         values.motion_blur = MotionBlur {
             enabled: settings.motion_blur.enabled,
@@ -202,7 +206,11 @@ impl SceneEnvironment {
             tonemapper: match values.tonemapper {
                 Tonemapper::Linear => doc::Tonemapper::Linear,
                 Tonemapper::Aces => doc::Tonemapper::Aces,
+                Tonemapper::Exponential => doc::Tonemapper::Exponential,
             },
+            saturation: values.saturation,
+            color_balance: authored_color(values.color_balance),
+            gamma: values.gamma,
             depth_of_field: doc::DepthOfField {
                 enabled: values.depth_of_field.enabled,
                 auto_focus: values.depth_of_field.auto_focus,

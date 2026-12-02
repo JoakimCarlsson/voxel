@@ -57,17 +57,17 @@ thousand.
 
 The GPU tree is one `frame` zone around the world passes, holding
 `world volume`, `sky light`, `cloud shadow`, `cover map`, `primary`, `light clusters`,
-`lighting`, `visibility`, `temporal`, `atrous`, `fog` (with `fog inject` and
-`fog integrate` inside it), `clouds`, `particles`,
+`diffuse light`, `denoise`, `fog` (with `fog light` and
+`fog denoise` inside it), `clouds`, `particles`,
 `reflections`, `composite hdr`, `taa`, `exposure meter`, `motion blur`,
 `depth of field`, `bloom`,
 `sharp particles` and `composite`, each present only in frames that run it.
 The interface overlay is not timed. Shadows and
-ambient occlusion are traced inside the visibility shader, so their time is
-part of `visibility`: a dispatch cannot be divided by timestamps. While a frame is
-recorded the shader counts its shadow and occlusion rays and the traversal
+ambient occlusion are traced inside the diffuse light shader, so their time is
+part of `diffuse light`: a dispatch cannot be divided by timestamps. While a frame is
+recorded the shader counts its shadow and ambient rays and the traversal
 steps each takes, summed per wave and added to a small buffer, so `gpu/shadow
-steps` against `gpu/ao steps` is how the visibility time divides between them.
+steps` against `gpu/ao steps` is how that time divides between them.
 
 GPU results come back a frame late. The recorder holds a finished frame until
 the renderer, before drawing the next profiled frame, waits for the GPU work of

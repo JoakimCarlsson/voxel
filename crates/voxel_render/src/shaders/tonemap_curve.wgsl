@@ -18,6 +18,12 @@ fn aces_preserving_hue(color: vec3<f32>) -> vec3<f32> {
     return color * (mapped / peak);
 }
 
+// One minus the exponential of the negated colour: linear near black, with a
+// shoulder that nears one and never clips.
+fn exponential_curve(color: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(1.0) - exp(-max(color, vec3<f32>(0.0)));
+}
+
 // The sRGB transfer function of a linear colour.
 fn srgb_encode(linear: vec3<f32>) -> vec3<f32> {
     let c = clamp(linear, vec3<f32>(0.0), vec3<f32>(1.0));

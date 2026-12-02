@@ -837,7 +837,7 @@ fn exposure(cx: &RowContext<'_>, settings: &SceneSettings) -> Box<dyn voxel_gui:
         group.float(
             "Key",
             adaptation.key,
-            (0.001, 1.0),
+            (0.001, 4.0),
             0.005,
             "%.3f",
             |s, v| {
@@ -847,15 +847,34 @@ fn exposure(cx: &RowContext<'_>, settings: &SceneSettings) -> Box<dyn voxel_gui:
     }
     group.choose(
         "Tone mapper",
-        &["linear", "aces"],
-        second(environment.tonemapper == Tonemapper::Aces),
+        &["linear", "aces", "exponential"],
+        environment.tonemapper as usize,
         |s, index| {
-            s.environment.tonemapper = if index == 1 {
-                Tonemapper::Aces
-            } else {
-                Tonemapper::Linear
+            s.environment.tonemapper = match index {
+                0 => Tonemapper::Linear,
+                1 => Tonemapper::Aces,
+                _ => Tonemapper::Exponential,
             };
         },
+    );
+    group.float(
+        "Saturation",
+        environment.saturation,
+        (0.0, 4.0),
+        0.01,
+        "%.2f",
+        |s, v| s.environment.saturation = v,
+    );
+    group.color("Colour balance", environment.color_balance, |s, v| {
+        s.environment.color_balance = v;
+    });
+    group.float(
+        "Gamma",
+        environment.gamma,
+        (0.1, 4.0),
+        0.01,
+        "%.2f",
+        |s, v| s.environment.gamma = v,
     );
     group.finish()
 }

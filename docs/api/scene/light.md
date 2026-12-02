@@ -73,7 +73,7 @@ An omnidirectional light at its position.
 | Member | Default | Notes |
 | --- | --- | --- |
 | `fn set_range(&mut self, meters: f32)` | `5` | Clamped to [0.001, 4096]. Beyond it the light contributes nothing and is culled before tracing. |
-| `fn set_size(&mut self, meters: f32)` | `0` | Emitter radius, clamped to [0, 100]. Larger means softer shadows. |
+| `fn set_size(&mut self, meters: f32)` | `0` | Emitter radius, clamped to [0, 100]. Larger means softer shadows. Shadow rays end twice this far short of the light, so a light may sit inside the voxels of its own lamp when they lie within twice its size. |
 
 ## Spot light
 

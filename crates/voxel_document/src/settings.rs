@@ -36,8 +36,10 @@ pub enum Tonemapper {
     /// No curve.
     Linear = 0,
     /// The ACES curve.
-    #[default]
     Aces = 1,
+    /// One minus the exponential of the negated colour.
+    #[default]
+    Exponential = 2,
 }
 
 /// How the sky is shaded.
@@ -215,7 +217,7 @@ pub struct AutoExposure {
     pub maximum: f32,
     /// The adaptation speed.
     pub speed: f32,
-    /// The target key value.
+    /// The brightness the metered brightness of the image is brought to.
     pub key: f32,
 }
 
@@ -223,10 +225,10 @@ impl Default for AutoExposure {
     /// The engine's default adaptation.
     fn default() -> Self {
         Self {
-            minimum: 0.125,
-            maximum: 16.0,
-            speed: 2.0,
-            key: 0.18,
+            minimum: 1.0,
+            maximum: 5.0,
+            speed: 3.0,
+            key: 0.5,
         }
     }
 }
@@ -337,6 +339,12 @@ pub struct EnvironmentSettings {
     pub auto_exposure: AutoExposure,
     /// The tonemapper.
     pub tonemapper: Tonemapper,
+    /// How much of its colour the image keeps, from grey at zero.
+    pub saturation: f32,
+    /// The colour the exposed image is multiplied by.
+    pub color_balance: Color,
+    /// The scale of the display gamma; below one darkens the midtones.
+    pub gamma: f32,
     /// The depth of field.
     pub depth_of_field: DepthOfField,
     /// The motion blur.
@@ -380,7 +388,10 @@ impl Default for EnvironmentSettings {
             exposure: 1.0,
             exposure_mode: ExposureMode::Manual,
             auto_exposure: AutoExposure::default(),
-            tonemapper: Tonemapper::Aces,
+            tonemapper: Tonemapper::Exponential,
+            saturation: 1.0,
+            color_balance: Color::new(1.0, 1.0, 1.0),
+            gamma: 1.0,
             depth_of_field: DepthOfField::default(),
             motion_blur: MotionBlur::default(),
             fog: Fog::default(),
@@ -798,8 +809,12 @@ pub fn write_environment(settings: &EnvironmentSettings) -> Value {
         Value::text(match settings.tonemapper {
             Tonemapper::Aces => "aces",
             Tonemapper::Linear => "linear",
+            Tonemapper::Exponential => "exponential",
         }),
     );
+    result.set("saturation", number(settings.saturation));
+    result.set("color_balance", write_color(settings.color_balance));
+    result.set("gamma", number(settings.gamma));
     result.set(
         "depth_of_field",
         write_depth_of_field(&settings.depth_of_field),
@@ -863,11 +878,14 @@ pub fn read_environment(source: Option<&Value>) -> Result<EnvironmentSettings, S
         ExposureMode::Manual
     };
     settings.auto_exposure = read_auto_exposure(source.find("auto_exposure"));
-    settings.tonemapper = if source.string_or("tonemapper", "aces") == "linear" {
-        Tonemapper::Linear
-    } else {
-        Tonemapper::Aces
+    settings.tonemapper = match source.string_or("tonemapper", "exponential") {
+        "linear" => Tonemapper::Linear,
+        "aces" => Tonemapper::Aces,
+        _ => Tonemapper::Exponential,
     };
+    settings.saturation = source.number_or("saturation", 1.0) as f32;
+    present_color(source, "color_balance", &mut settings.color_balance)?;
+    settings.gamma = source.number_or("gamma", 1.0) as f32;
     settings.depth_of_field = read_depth_of_field(source.find("depth_of_field"));
     settings.motion_blur = read_motion_blur(source.find("motion_blur"));
     settings.fog = read_fog(source.find("fog"))?;

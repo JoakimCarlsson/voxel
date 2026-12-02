@@ -1,5 +1,7 @@
 // Builds the world volume: the grid id of every cell and four occupancy
-// levels over them. Needs frame.wgsl.
+// levels over them. An id carries WORLD_CELL_EXACT where the cell is exactly
+// one opaque voxel of its grid, so a ray may stop at the cell without walking
+// the grid. Needs frame.wgsl.
 
 struct VolumePass {
     min: vec3<i32>,
@@ -14,7 +16,7 @@ struct VolumePass {
 
 const BUILD_GROUP_SIZE: u32 = 256u;
 const SPLAT_SLICES: u32 = 64u;
-const OCCUPANCY_LEVELS: u32 = 4u;
+const UNIFORM_LEVELS: u32 = 4u;
 
 fn level_extent(level: u32) -> vec3<u32> {
     let step = 2u << level;
@@ -26,10 +28,24 @@ fn id_index(cell: vec3<i32>) -> u32 {
     return c.x + frame.world_dims.x * (c.y + frame.world_dims.y * c.z);
 }
 
+// Where the words of occupancy level `level` start: the frame names the
+// first levels, and each level above follows the one below it.
+fn level_offset(level: u32) -> u32 {
+    if (level < UNIFORM_LEVELS) {
+        return frame.world_offsets[level];
+    }
+    var offset = frame.world_offsets[UNIFORM_LEVELS - 1u];
+    for (var below = UNIFORM_LEVELS - 1u; below < level; below++) {
+        let extent = level_extent(below);
+        offset += extent.x * extent.y * extent.z;
+    }
+    return offset;
+}
+
 fn occupancy_index(level: u32, cell: vec3<i32>) -> u32 {
     let extent = level_extent(level);
     let c = vec3<u32>(cell);
-    return frame.world_offsets[level] + c.x + extent.x * (c.y + extent.y * c.z);
+    return level_offset(level) + c.x + extent.x * (c.y + extent.y * c.z);
 }
 
 fn grid_material(rec: GridRecord, index: u32) -> u32 {
@@ -40,6 +56,29 @@ fn grid_material(rec: GridRecord, index: u32) -> u32 {
 fn grid_voxel(rec: GridRecord, voxel: vec3<i32>) -> u32 {
     let index = u32(voxel.x) + rec.dims.x * (u32(voxel.y) + rec.dims.y * u32(voxel.z));
     return grid_material(rec, index);
+}
+
+// Whether `axis` is a unit vector along one of the world's axes, either way.
+fn along_axis(axis: vec3<f32>) -> bool {
+    let size = abs(axis);
+    let longest = max(size.x, max(size.y, size.z));
+    return abs(longest - 1.0) < 1e-5 && size.x + size.y + size.z - longest < 1e-5;
+}
+
+// Whether the voxels of a grid coincide with cells of the volume: its basis
+// columns lie along the world's axes at unit length, turned by quarter turns
+// at most, and its origin lies a whole number of cells from the volume's.
+fn grid_exact(rec: GridRecord) -> bool {
+    let offset = (rec.origin - frame.world_origin) / frame.voxel_size;
+    return along_axis(rec.basis_x) && along_axis(rec.basis_y) && along_axis(rec.basis_z)
+        && all(abs(offset - round(offset)) < vec3<f32>(1e-3));
+}
+
+// What a cell holds for a voxel of `material` in grid `g`: the id, flagged
+// exact when `exact` holds for the grid and the voxel lets no light through.
+fn cell_value(g: u32, rec: GridRecord, material: u32, exact: bool) -> u32 {
+    let opaque = palette_surface(rec.palette_offset, material).b <= 0.0;
+    return (g + 1u) | select(0u, WORLD_CELL_EXACT, exact && opaque);
 }
 
 // Writes the id of grid `g` into every cell one of its voxels covers. Each
@@ -55,10 +94,13 @@ fn splat_grid(g: u32, first: u32) {
     let bounds = vec3<i32>(frame.world_dims);
     let half_voxel = 0.5 * frame.voxel_size;
     let extent = half_voxel * (abs(rec.basis_x) + abs(rec.basis_y) + abs(rec.basis_z));
+    let exact = grid_exact(rec);
     for (var index = first; index < total; index += BUILD_GROUP_SIZE * SPLAT_SLICES) {
-        if (grid_material(rec, index) == 0u) {
+        let material = grid_material(rec, index);
+        if (material == 0u) {
             continue;
         }
+        let value = cell_value(g, rec, material, exact);
         let x = index % rec.dims.x;
         let y = (index / rec.dims.x) % rec.dims.y;
         let z = index / (rec.dims.x * rec.dims.y);
@@ -75,7 +117,7 @@ fn splat_grid(g: u32, first: u32) {
                     let centre = frame.world_origin + (vec3<f32>(c) + 0.5) * frame.voxel_size;
                     let offset = world_to_grid(rec, centre - rec.origin) - local_position;
                     if (all(abs(offset) <= vec3<f32>(half_voxel))) {
-                        atomicMax(&world_cells[id_index(c)], g + 1u);
+                        atomicMax(&world_cells[id_index(c)], value);
                     }
                 }
             }
@@ -117,8 +159,9 @@ fn gather(@builtin(global_invocation_id) thread_id: vec3<u32>) {
         if (!grid_casts(rec.dissolve) || any(voxel < vec3<i32>(0)) || any(voxel >= vec3<i32>(rec.dims))) {
             continue;
         }
-        if (grid_voxel(rec, voxel) != 0u) {
-            owner = max(owner, g + 1u);
+        let material = grid_voxel(rec, voxel);
+        if (material != 0u) {
+            owner = max(owner, cell_value(g, rec, material, grid_exact(rec)));
         }
     }
     atomicStore(&world_cells[id_index(cell)], owner);
@@ -137,6 +180,11 @@ fn source_value(level: u32, source: vec3<i32>) -> u32 {
     return atomicLoad(&world_cells[occupancy_index(level - 1u, source)]);
 }
 
+// Reduces 2x2x2 cells of a level into one of the next. A cell of level zero
+// holds a bit per id cell under it that is occupied, bit `x + 2 y + 4 z`, and
+// eight bits up the same for the ones flagged WORLD_CELL_EXACT, so a ray
+// reads the ids only where it needs the grid; the other levels hold one
+// where anything lies under them.
 @compute @workgroup_size(4, 4, 4)
 fn downsample(@builtin(global_invocation_id) thread_id: vec3<u32>) {
     let level = pass_params.value;
@@ -145,12 +193,21 @@ fn downsample(@builtin(global_invocation_id) thread_id: vec3<u32>) {
         return;
     }
     var any_set = 0u;
+    var mask = 0u;
     for (var z = 0; z < 2; z++) {
         for (var y = 0; y < 2; y++) {
             for (var x = 0; x < 2; x++) {
-                any_set |= source_value(level, target_cell * 2 + vec3<i32>(x, y, z));
+                let value = source_value(level, target_cell * 2 + vec3<i32>(x, y, z));
+                let bit = u32(x + 2 * y + 4 * z);
+                any_set |= value;
+                mask |= select(0u, 1u << bit, value != 0u);
+                mask |= select(0u, 0x100u << bit, (value & WORLD_CELL_EXACT) != 0u);
             }
         }
+    }
+    if (level == 0u) {
+        atomicStore(&world_cells[occupancy_index(level, target_cell)], mask);
+        return;
     }
     atomicStore(&world_cells[occupancy_index(level, target_cell)], select(0u, 1u, any_set != 0u));
 }

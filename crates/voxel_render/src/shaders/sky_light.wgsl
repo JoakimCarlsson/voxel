@@ -33,7 +33,7 @@ const SKY_WEIGHT_FLOOR: f32 = 0.05;
 
 // The most a surface bounces, whatever its colour, and what a surface bounces
 // when the ray that found it names no material.
-const SKY_BOUNCE_LIMIT: f32 = 0.85;
+const SKY_BOUNCE_LIMIT: f32 = 0.5;
 const SKY_BOUNCE_UNKNOWN: f32 = 0.3;
 
 // The edge of a cell of cascade `cascade` in metres.

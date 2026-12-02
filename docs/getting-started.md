@@ -73,7 +73,7 @@ timings say nothing about release performance. Profile a release build of the
 game with `--profile <file.vprof>`; the capture holds the CPU zones of the frame
 loop (`frame`, `events`, `update`, `ui`, `submit interface`, `draw`), the GPU
 zones of the passes described in [Rendering](rendering.md) (`primary`,
-`lighting`, `visibility`, `temporal`, `atrous`, `fog` and `composite` among
+`diffuse light`, `denoise`, `fog` and `composite hdr` among
 others, all under a per-frame `frame` zone) and the counters. `voxel profile`
 reads it. [Profiling](profiling.md) lists the zones.
 

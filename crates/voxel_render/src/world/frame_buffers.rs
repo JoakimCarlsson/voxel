@@ -458,7 +458,8 @@ impl FrameBuffers {
 
         let sky_center = camera
             .filter(|_| world.enabled && frame.environment.ambient_source == AmbientSource::Sky);
-        let sky = self.sky.prepare(gpu, sky_center);
+        let changed = self.world.changed().filter(|_| world.active);
+        let sky = self.sky.prepare(gpu, sky_center, changed);
 
         self.counts = GridCounts {
             grids: current.len() as u32 + 1,
@@ -506,7 +507,7 @@ impl FrameBuffers {
                 active: false,
                 origin: placement.origin.to_array(),
                 dims: [0; 3],
-                offsets: [0; 4],
+                offsets: [0; volume::UNIFORM_LEVELS],
             };
         }
         *replaced |= self.world.prepare(gpu, placement, keys, records);

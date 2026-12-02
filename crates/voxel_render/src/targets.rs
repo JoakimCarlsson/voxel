@@ -7,9 +7,6 @@ pub const BLOOM_LEVELS: usize = 5;
 /// Resolution divisor of the visibility passes.
 const VISIBILITY_SCALE: u32 = 2;
 
-/// Cells of the fog's froxel volume across, down and in depth; `FROXEL_DIMS` in `fog.wgsl`.
-pub const FROXEL_DIMS: (u32, u32, u32) = (160, 90, 64);
-
 /// Resolution divisor of the cloud passes.
 const CLOUD_SCALE: u32 = 2;
 
@@ -80,26 +77,6 @@ fn scaled(size: (u32, u32), divisor: u32) -> (u32, u32) {
     )
 }
 
-/// Creates a froxel volume of half floats that compute passes write and read.
-fn froxel_volume(device: &wgpu::Device, label: &str) -> Image {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d {
-            width: FROXEL_DIMS.0,
-            height: FROXEL_DIMS.1,
-            depth_or_array_layers: FROXEL_DIMS.2,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D3,
-        format: wgpu::TextureFormat::Rgba16Float,
-        usage: Role::Storage.usages(),
-        view_formats: &[],
-    });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    Image { view }
-}
-
 /// Two images that swap roles every frame.
 pub struct Pair {
     /// The images, indexed by frame parity.
@@ -152,24 +129,21 @@ pub struct Targets {
     pub material: Image,
     /// Depth of the primary surface.
     pub depth: Image,
-    /// Unshadowed direct diffuse irradiance.
-    pub irradiance: Image,
-    /// Unshadowed direct specular.
-    pub specular: Image,
-    /// This frame's noisy visibility.
-    pub visibility_noisy: Image,
-    /// Accumulated visibility.
-    pub history_visibility: Pair,
-    /// Surface identity and sample count of the visibility history.
-    pub history_meta: Pair,
-    /// First a-trous ping-pong image.
-    pub filter_a: Image,
-    /// Second a-trous ping-pong image.
-    pub filter_b: Image,
+    /// This frame's traced light at half resolution: the direct light and
+    /// the share of the ambient light that arrives.
+    pub light_noisy: Image,
+    /// The denoised light of this frame and the last.
+    pub light_history: Pair,
+    /// View distance and surface identity of the light history.
+    pub light_history_meta: Pair,
+    /// The denoised light the composite reads.
+    pub light: Image,
     /// Premultiplied particle radiance and transmittance.
     pub particles: Image,
-    /// Radiance along the mirror rays of glossy pixels.
+    /// What each half resolution pixel mirrors, and how much of it shows.
     pub reflection: Image,
+    /// The reflections of this frame and the last.
+    pub reflection_history: Pair,
     /// Radiance and transmittance of the sharp particle layer.
     pub weather_layer: Image,
     /// The water surface in front of each pixel: view distance, the X and Z
@@ -177,9 +151,12 @@ pub struct Targets {
     pub water_surface: Image,
     /// The water's velocity along X and Z, the ripple clock and one.
     pub water_flow: Image,
-    /// The light each froxel scatters, accumulated over frames.
-    pub fog_froxels: Pair,
-    /// The froxel light integrated from the camera, which the composite reads.
+    /// This frame's traced fog light at half resolution, with the reach of
+    /// each ray beside it.
+    pub fog_noisy: Image,
+    /// The denoised fog light of this frame and the last.
+    pub fog_history: Pair,
+    /// The denoised fog light the composite reads.
     pub fog_light: Image,
     /// This frame's cloud light.
     pub cloud_light: Image,
@@ -216,6 +193,8 @@ pub struct Targets {
     pub bloom_down: Vec<Image>,
     /// The bloom upsample levels.
     pub bloom_up: Vec<Image>,
+    /// The bloom with its streak, which the tone map adds to the image.
+    pub bloom_streak: Image,
 }
 
 impl Targets {
@@ -262,37 +241,43 @@ impl Targets {
                 Depth32Float,
                 wgpu::TextureUsages::RENDER_ATTACHMENT,
             ),
-            irradiance: hdr("irradiance", extent, Role::Storage),
-            specular: hdr("specular", extent, Role::Storage),
-            visibility_noisy: hdr("visibility noisy", visibility_extent, Role::Storage),
-            history_visibility: pair(
+            light_noisy: hdr("light noisy", visibility_extent, Role::Storage),
+            light_history: pair(
                 device,
-                "visibility history",
+                "light history",
                 visibility_extent,
                 Rgba16Float,
                 Role::Storage,
             ),
-            history_meta: pair(
+            light_history_meta: pair(
                 device,
-                "visibility meta",
+                "light history meta",
                 visibility_extent,
                 Rgba32Uint,
                 Role::Storage,
             ),
-            filter_a: hdr("filter a", visibility_extent, Role::Storage),
-            filter_b: hdr("filter b", visibility_extent, Role::Storage),
+            light: hdr("light", visibility_extent, Role::Storage),
             particles: hdr("particles", extent, Role::Both),
             reflection: hdr("reflection", visibility_extent, Role::Storage),
+            reflection_history: pair(
+                device,
+                "reflection history",
+                visibility_extent,
+                Rgba16Float,
+                Role::Storage,
+            ),
             weather_layer: hdr("weather layer", extent, Role::Both),
             water_surface: hdr("water surface", extent, Role::Both),
             water_flow: hdr("water flow", extent, Role::Both),
-            fog_froxels: Pair {
-                images: [
-                    froxel_volume(device, "fog froxels"),
-                    froxel_volume(device, "fog froxels"),
-                ],
-            },
-            fog_light: froxel_volume(device, "fog light"),
+            fog_noisy: hdr("fog noisy", visibility_extent, Role::Storage),
+            fog_history: pair(
+                device,
+                "fog history",
+                visibility_extent,
+                Rgba16Float,
+                Role::Storage,
+            ),
+            fog_light: hdr("fog light", visibility_extent, Role::Storage),
             cloud_light: hdr("cloud light", cloud_extent, Role::Storage),
             cloud_sky_visibility: hdr("cloud sky visibility", cloud_extent, Role::Storage),
             cloud_history_light: pair(
@@ -336,6 +321,7 @@ impl Targets {
             bloom_up: (0..BLOOM_LEVELS - 1)
                 .map(|level| hdr("bloom up", bloom_extent(level), Role::Storage))
                 .collect(),
+            bloom_streak: hdr("bloom streak", bloom_extent(0), Role::Storage),
         }
     }
 

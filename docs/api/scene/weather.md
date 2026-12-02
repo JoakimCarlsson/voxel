@@ -62,7 +62,7 @@ pub struct SurfaceWeather {
 | Field | Meaning |
 | --- | --- |
 | `wetness` | 0 is dry, 1 is soaked. Wet surfaces darken and turn glossy, and how much colour they lose depends on the material: a rough, non-metallic surface such as concrete, plaster or brick darkens by up to half, a metal not at all, while all of them gain gloss. A glossy surface mirrors what is around it (see below). |
-| `puddles` | The fraction of exposed, upward facing surface that is under standing water, in patches: darker and near mirror smooth. |
+| `puddles` | The fraction of exposed, upward facing surface that is under standing water, in patches: darker and near mirror smooth, so lamps and the sky show in them as soft blurs. |
 | `snow` | The fraction of exposed surface under snow. Snow covers voxels whole, on top faces first and sparsely down the sides once `snow` passes 0.55, so it builds up as blocks in the way voxel art does. Emissive and transmissive voxels stay bare. |
 | `covered_wetness` | The share of `wetness` that reaches surfaces under cover. Snow and puddles never do. |
 | `snow_color` | The colour of snow. |
@@ -119,7 +119,7 @@ delay the strike's distance calls for.
 
 ## Reflections
 
-While any surface weather is set, every surface whose roughness is under 0.3, wet ones and glossy plastic or metal alike, traces one mirror ray per 2x2 block of pixels, at half resolution, through the world volume, up to 60 m, and adds what it sees, weighted by Fresnel reflectance. Wet ground reflects at least 12% head on, so that puddles read as water. The ray sees the sky, lit voxels (unshadowed, but dimmed by the cloud shadow) and emissive voxels, so lamps, neon and windows appear mirrored in a wet street. Under overcast clouds the sky it sees is the ambient light, not the clear sky, and a far hit fades into the sky through fog. Reflections are not traced while the state is at rest.
+Every surface whose roughness is under 0.4, wet ones and glossy plastic or metal alike, traces one mirror ray per 2x2 block of pixels, at half resolution, through the world volume, up to 32 m, a rougher one takes a noise-free sheen of the sky and the ambient light instead, and adds what it sees, weighted by Fresnel reflectance, whether or not any surface weather is set: polished metal mirrors the street on a dry day too. Under surface weather the reflectance is raised, so wet ground reflects at least 12% head on and puddles read as water. The ray sees the sky, lit voxels (unshadowed, but dimmed by the cloud shadow) and emissive voxels, so lamps, neon and windows appear mirrored in a wet street. Under overcast clouds the sky it sees is the ambient light, not the clear sky, and a far hit fades into the sky through fog. A frame with no glossy surface in view traces no mirror ray.
 
 ## Example
 

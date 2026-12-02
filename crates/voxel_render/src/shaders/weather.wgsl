@@ -4,6 +4,10 @@
 const SNOW_SIDE_THRESHOLD: f32 = 0.55;
 const PUDDLE_DARKENING: f32 = 0.55;
 const WET_GLOSS: f32 = 0.2;
+
+// The roughness of standing water: not quite a mirror, since rain and wind
+// ripple it, so a lamp shows in it as a soft blur.
+const PUDDLE_ROUGHNESS: f32 = 0.06;
 const WET_DARKENING: f32 = 0.5;
 
 // A 32-bit integer hash.
@@ -71,7 +75,7 @@ fn apply_surface_weather(surface: SurfaceWeatherIn, albedo_in: vec4<f32>, materi
         if (puddle > 0.0) {
             wet = max(wet, puddle);
             result.albedo = vec4<f32>(result.albedo.rgb * mix(1.0, PUDDLE_DARKENING, puddle), result.albedo.a);
-            result.material.x = mix(result.material.x, 0.02, puddle);
+            result.material.x = mix(result.material.x, PUDDLE_ROUGHNESS, puddle);
         }
     }
     if (wet > 0.0) {

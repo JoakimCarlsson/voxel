@@ -165,8 +165,11 @@ pub enum Tonemapper {
     /// No curve.
     Linear = 0,
     /// The ACES fit.
-    #[default]
     Aces = 1,
+    /// One minus the exponential of the negated colour, a soft shoulder
+    /// that never clips.
+    #[default]
+    Exponential = 2,
 }
 
 /// Sky rendering model.
@@ -342,9 +345,9 @@ pub struct AutoExposure {
     pub minimum: f32,
     /// Highest exposure multiplier.
     pub maximum: f32,
-    /// Adaptation rate per second.
+    /// The share of the way to the wanted exposure made per second.
     pub speed: f32,
-    /// Luminance the metered average is mapped to.
+    /// Brightness the metered brightness of the image is brought to.
     pub key: f32,
 }
 
@@ -352,10 +355,10 @@ impl Default for AutoExposure {
     /// Returns the defaults.
     fn default() -> Self {
         Self {
-            minimum: 0.125,
-            maximum: 16.0,
-            speed: 2.0,
-            key: 0.18,
+            minimum: 1.0,
+            maximum: 5.0,
+            speed: 3.0,
+            key: 0.5,
         }
     }
 }
@@ -484,6 +487,14 @@ pub struct Environment<'a> {
     pub auto_exposure: AutoExposure,
     /// Tone mapping curve.
     pub tonemapper: Tonemapper,
+    /// How much of its colour the exposed image keeps: grey at zero, as
+    /// rendered at one.
+    pub saturation: f32,
+    /// The colour the exposed image is multiplied by before the tone curve.
+    pub color_balance: Color,
+    /// Scale of the display gamma: below one darkens the midtones, above one
+    /// lifts them.
+    pub gamma: f32,
     /// Depth of field.
     pub depth_of_field: DepthOfField,
     /// Motion blur.
@@ -529,7 +540,10 @@ impl Default for Environment<'_> {
             exposure: 1.0,
             exposure_mode: ExposureMode::Manual,
             auto_exposure: AutoExposure::default(),
-            tonemapper: Tonemapper::Aces,
+            tonemapper: Tonemapper::Exponential,
+            saturation: 1.0,
+            color_balance: Color::WHITE,
+            gamma: 1.0,
             depth_of_field: DepthOfField::default(),
             motion_blur: MotionBlur::default(),
             fog: Fog::default(),
