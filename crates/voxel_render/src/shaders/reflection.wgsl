@@ -94,9 +94,9 @@ fn blurred_environment(direction: vec3<f32>) -> vec3<f32> {
 
 // The light at `position`, on a surface facing `normal`, that the screen does
 // not show: the directional lights that a shadow ray finds and a share of the
-// ambient light.
+// ambient light, as far as the sky light volume lets it reach.
 fn hidden_light(position: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
-    var light_sum = frame.ambient * HIDDEN_AMBIENT_SHARE;
+    var light_sum = frame.ambient * (HIDDEN_AMBIENT_SHARE * sky_surface_light(position, normal));
     for(var index = 0u; index < frame.light_count; index++) {
         let light = lights[index];
         if light.kind != KIND_DIRECTIONAL || (light.flags & FLAG_LIGHTS_SCENE) == 0u {
@@ -118,8 +118,9 @@ fn hidden_light(position: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
 }
 
 // The light at `position`, on a surface facing `normal`: what this frame's
-// denoised light holds where the screen shows that very place, fading at the
-// edges of the screen into `hidden_light`.
+// denoised light holds where the screen shows that very place, its ambient
+// share dimmed by the sky light volume, fading at the edges of the screen into
+// `hidden_light`.
 fn light_at_hit(position: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     let clip = frame.view_projection * vec4<f32>(position, 1.0);
     if clip.w > 0.0 {
@@ -139,7 +140,8 @@ fn light_at_hit(position: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
                 );
             if match_share > 0.0 {
                 let stored = textureLoad(light_filtered, tap, 0);
-                let seen = stored.rgb + frame.ambient * stored.a;
+                let seen = stored.rgb
+                    + frame.ambient * (stored.a * sky_surface_light(position, normal));
                 if match_share >= 1.0 {
                     return seen;
                 }

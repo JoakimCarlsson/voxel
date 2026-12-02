@@ -374,7 +374,8 @@ fn shade_surface(px: vec2<i32>, position: vec4<f32>, surface: u32) -> vec3<f32> 
     let albedo = textureLoad(gbuffer_albedo, px, 0);
     let normal = surface_normal(surface);
     let light = upsampled_light(px, position.xyz, surface);
-    let arriving = light.rgb + frame.ambient * light.a + CONSTANT_LIGHT;
+    let sky_share = sky_surface_light(position.xyz, normal);
+    let arriving = light.rgb + frame.ambient * (light.a * sky_share) + CONSTANT_LIGHT;
     let color = albedo.rgb * (arriving + albedo.a);
     let reflection = upsampled_reflection(px, position.xyz, surface);
     if reflection.a <= 0.0 {

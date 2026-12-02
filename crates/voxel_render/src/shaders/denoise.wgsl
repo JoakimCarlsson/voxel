@@ -53,8 +53,8 @@ const SURPRISED_AMBIENT_SHARE: f32 = 0.8;
 // on its surface however the camera moves: it is kept long, so that a single
 // frame is already clean where the antialiasing has no history to hide
 // behind, as on everything that moves across the screen.
-const AMBIENT_HISTORY_SHARE: f32 = 0.98;
-const FAST_AMBIENT_HISTORY_SHARE: f32 = 0.93;
+const AMBIENT_HISTORY_SHARE: f32 = 0.94;
+const FAST_AMBIENT_HISTORY_SHARE: f32 = 0.9;
 
 const TAP_WEIGHT_FLOOR: f32 = 1e-2;
 
@@ -71,8 +71,8 @@ const LONE_HISTORY_SHARE: f32 = 0.98;
 // is: a wall blown away or a door opened changes the shade around it by more
 // than a frame's noise does, and the shade then follows within a few frames
 // instead of a second.
-const AMBIENT_SURPRISE_FLOOR: f32 = 0.2;
-const AMBIENT_SURPRISE_SPAN: f32 = 0.25;
+const AMBIENT_SURPRISE_FLOOR: f32 = 0.06;
+const AMBIENT_SURPRISE_SPAN: f32 = 0.1;
 
 // The shares of the history of its plane a pixel without history takes.
 const NEARBY_DIRECT_SHARE: f32 = 0.5;
