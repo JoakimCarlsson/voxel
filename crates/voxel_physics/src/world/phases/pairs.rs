@@ -192,6 +192,7 @@ fn scan_reaching(
                 &Lookahead {
                     heading: static_heading(contact, reach),
                     checked: true,
+                    fixed: contact.shape_a.is_static() || contact.shape_b.is_static(),
                     ..Lookahead::default()
                 },
             ),
@@ -219,6 +220,7 @@ fn scan_reaching(
                 reach: closing,
                 heading: static_heading(contact, reach),
                 checked: true,
+                fixed: contact.shape_a.is_static() || contact.shape_b.is_static(),
             },
         ),
     )

@@ -833,6 +833,12 @@ fn push_points<'a>(
     None
 }
 
+/// Share of a cell a voxel shape must lie inside another, with no surface
+/// cell of either meeting the other's, for the pair to be parted as sunk:
+/// a thin piece pressed wholly into the thick inside of a wall touches no
+/// open face, and would otherwise stay there.
+const BURIED_FRACTION: f32 = 0.5;
+
 /// Appends the contact points of the two bounding boxes, for shapes whose
 /// cells sank deep into each other. Contacts through the open faces cannot say
 /// which way to part bodies that overlap that far, since each side's cells
@@ -1371,6 +1377,9 @@ struct Scan<'a> {
     tolerances: Tolerances,
     /// Relative motion of the grid over the step, in its own frame.
     heading: Vec3,
+    /// Whether two cells sunk deep into each other end the scan, for the
+    /// shapes to be parted as boxes; otherwise such cells are passed over.
+    stop_deep: bool,
 }
 
 impl<'a> Scan<'a> {
@@ -1410,6 +1419,7 @@ impl<'a> Scan<'a> {
             reach: look.reach,
             heading,
             checked: look.checked,
+            fixed: look.fixed,
         };
         let pair = match second {
             Collider::Voxels(_, other) => {
@@ -1434,6 +1444,7 @@ impl<'a> Scan<'a> {
                 ..*tolerances
             },
             heading,
+            stop_deep: !look.fixed || comparable_boxes(pose_a, second.pose()),
         })
     }
 
@@ -1474,7 +1485,7 @@ impl<'a> Scan<'a> {
                     ),
                     (None, _, _) => None,
                 };
-                if deep.is_some() {
+                if deep.is_some() && self.stop_deep {
                     return deep;
                 }
             }
@@ -1552,6 +1563,10 @@ pub(crate) struct Lookahead {
     /// Whether the caller found the two shapes within reach of each other,
     /// so that the scan need not test their boxes again.
     pub checked: bool,
+    /// Whether one of the two shapes is static: a rigid shape sunk deep into
+    /// a static one larger all round is pushed out by its cells, not parted
+    /// as boxes.
+    pub fixed: bool,
 }
 
 impl Lookahead {
@@ -1563,6 +1578,7 @@ impl Lookahead {
             reach: self.reach,
             heading: -self.heading,
             checked: self.checked,
+            fixed: self.fixed,
         }
     }
 }
@@ -1570,6 +1586,40 @@ impl Lookahead {
 /// Returns a vector of the absolute values of the components of another.
 fn absolute(vector: Vec3) -> Vec3 {
     Vec3::new(vector.x.abs(), vector.y.abs(), vector.z.abs())
+}
+
+/// Most times larger the volume of one bounding box may be than the other's
+/// for two shapes that sank deep into each other to be parted as their boxes
+/// whatever their shapes.
+const COMPARABLE_VOLUME: f32 = 2.0;
+
+/// Tells whether two shapes that sank deep into each other are parted as
+/// their boxes: when the boxes are close in size, or when the larger is a
+/// slab no thicker than the smaller is wide, a floor or a wall, whose box is
+/// its solid. A larger box all round, a whole building around a crumb, says
+/// nothing of the way out, and the scan keeps the points of the cells that
+/// meet instead, which push the smaller shape out through its nearest open
+/// face.
+fn comparable_boxes(a: &BoxPose, b: &BoxPose) -> bool {
+    let volume = |pose: &BoxPose| {
+        (pose.half_extents.x * pose.half_extents.y * pose.half_extents.z).max(1.0e-9)
+    };
+    let (small, large) = if volume(a) <= volume(b) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let thinnest = large
+        .half_extents
+        .x
+        .min(large.half_extents.y)
+        .min(large.half_extents.z);
+    let widest = small
+        .half_extents
+        .x
+        .max(small.half_extents.y)
+        .max(small.half_extents.z);
+    volume(large) <= COMPARABLE_VOLUME * volume(small) || thinnest <= widest
 }
 
 /// Collides a voxel pair using reusable candidate buffers, scanning a pair
@@ -1632,7 +1682,20 @@ pub(crate) fn collide_voxels_with_scratch(
         return Clusters::default();
     };
     scratch.reset(kept.speculative_distance);
-    let deep = scan.walk_all(scratch, pool);
+    let comparable = !look.fixed || comparable_boxes(pose_a, second.pose());
+    let deep = scan.walk_all(scratch, pool).filter(|_| comparable);
+    let buried = || {
+        comparable
+            && scratch.count == 0
+            && !boxes_parted_beyond(pose_a, second.pose(), -BURIED_FRACTION * voxels_a.size())
+            && sinks_into(
+                first,
+                second,
+                tolerances,
+                -BURIED_FRACTION * voxels_a.size(),
+            )
+    };
+    let deep = deep.or_else(|| buried().then(|| (Material::default(), Material::default())));
     if let Some(materials) = deep {
         scratch.reset(kept.speculative_distance);
         push_sunk_points(

@@ -641,7 +641,8 @@ fn overlaps(world: &World, a: RigidHandle, b: RigidHandle) -> bool {
 }
 
 /// Counts pairs of rigid bodies that are deeply interpenetrating, as
-/// [`overlaps`] tells, leaving out pairs of debris, which do not collide.
+/// [`overlaps`] tells, leaving out pairs with debris, which collides with the
+/// world alone.
 fn interpenetrating(world: &World) -> u32 {
     let handles = world.ordered_rigid_bodies();
     let spheres: Vec<(Vec3, f32)> = handles
@@ -652,9 +653,9 @@ fn interpenetrating(world: &World) -> u32 {
     for a in 0..handles.len() {
         for b in a + 1..handles.len() {
             let reach = spheres[a].1 + spheres[b].1;
-            let both_debris =
-                world.rigid_body(handles[a]).debris() && world.rigid_body(handles[b]).debris();
-            if !both_debris
+            let debris =
+                world.rigid_body(handles[a]).debris() || world.rigid_body(handles[b]).debris();
+            if !debris
                 && (spheres[a].0 - spheres[b].0).length() <= reach
                 && overlaps(world, handles[a], handles[b])
             {
