@@ -28,6 +28,37 @@ use crate::contact::graph;
 use crate::shape;
 use crate::shape::pair_key;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// Hashes the packed shape pair keys of the pair index with one multiply
+/// and a fold of the high bits into the low ones: the keys are already
+/// distinct numbers, so the keyed hashing of the standard map buys nothing
+/// but time on the lookups the pair search makes for every candidate.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PairHasher {
+    /// The hash so far.
+    state: u64,
+}
+
+impl Hasher for PairHasher {
+    /// Returns the hash.
+    fn finish(&self) -> u64 {
+        self.state
+    }
+
+    /// Mixes in bytes, for keys other than a `u64`.
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(u64::from(byte));
+        }
+    }
+
+    /// Mixes in a key.
+    fn write_u64(&mut self, value: u64) {
+        let mixed = (self.state ^ value).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        self.state = mixed ^ (mixed >> 32);
+    }
+}
 
 use crate::collision::ProxyId;
 use crate::contact::{AWAKE_SET, Contact, DISABLED_SET, NULL_LINK};
@@ -67,7 +98,7 @@ pub struct Table {
     /// Free contact ids, reused last in first out.
     pub free_contacts: Vec<u32>,
     /// Contact id of each shape pair key.
-    pub contact_index: HashMap<u64, u32>,
+    pub contact_index: HashMap<u64, u32, BuildHasherDefault<PairHasher>>,
     /// Contacts in the awake set that are not in the graph.
     pub awake_contacts: Vec<u32>,
     /// One bit per contact id: set while the contact is awake.

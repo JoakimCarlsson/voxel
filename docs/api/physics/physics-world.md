@@ -107,7 +107,7 @@ changed; islands that are asleep cost nothing.
 | `gravity: Vec3` | `(0, -9.81, 0)` | m/s². |
 | `fixed_step_seconds: f32` | `1/60` | Length of one `step()`. Clamped to at least 10 µs. |
 | `substeps: u32` | `4` | Solver substeps per step. At least 1. More substeps give stiffer, more accurate contacts for the same iteration count. |
-| `max_steps_per_frame: u32` | `4` | Cap on steps the engine loop runs per rendered frame. Time beyond it is dropped. At least 1. |
+| `max_steps_per_frame: u32` | `2` | Cap on steps the engine loop runs per rendered frame. Time beyond it is dropped, so a slow step slows the game down for a moment instead of piling more steps onto the next frames. At least 1. |
 | `contact_hertz: f32` | `30` | Contact spring stiffness. Clamped internally to an eighth of the substep rate. Contacts with static bodies use twice this. |
 | `contact_damping_ratio: f32` | `10` | Contact spring damping. Static contacts use half. |
 | `contact_push_out_speed: f32` | `3` | m/s, the fastest overlapping bodies are separated. |

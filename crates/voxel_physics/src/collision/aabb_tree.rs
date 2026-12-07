@@ -15,7 +15,8 @@ pub const NULL_NODE: NodeId = -1;
 /// Capacity of the explicit stack of a ray cast.
 const RAY_STACK_SIZE: usize = 256;
 
-/// Initial capacity of the stack of an overlap query.
+/// Pending nodes an overlap query keeps on the stack before it spills to the
+/// heap.
 const QUERY_STACK_CAPACITY: usize = 64;
 
 /// Translation components at or below this magnitude count as parallel to an
@@ -144,13 +145,25 @@ impl AabbTree {
 
     /// Calls `callback` with every leaf whose bounds overlap `aabb`, visiting
     /// the second child before the first, until the callback returns false.
+    /// The pending nodes are kept on the stack of the caller, and only a tree
+    /// deeper than that holds spills them to the heap.
     pub fn query<F>(&self, aabb: &Aabb, mut callback: F)
     where
         F: FnMut(NodeId) -> bool,
     {
-        let mut stack: Vec<NodeId> = Vec::with_capacity(QUERY_STACK_CAPACITY);
-        stack.push(self.root);
-        while let Some(id) = stack.pop() {
+        let mut stack = [NULL_NODE; QUERY_STACK_CAPACITY];
+        let mut count = 1_usize;
+        let mut spilled: Vec<NodeId> = Vec::new();
+        stack[0] = self.root;
+        loop {
+            let id = if let Some(id) = spilled.pop() {
+                id
+            } else if count > 0 {
+                count -= 1;
+                stack[count]
+            } else {
+                return;
+            };
             if id == NULL_NODE {
                 continue;
             }
@@ -163,8 +176,14 @@ impl AabbTree {
                     return;
                 }
             } else {
-                stack.push(node.child1);
-                stack.push(node.child2);
+                for child in [node.child1, node.child2] {
+                    if spilled.is_empty() && count < QUERY_STACK_CAPACITY {
+                        stack[count] = child;
+                        count += 1;
+                    } else {
+                        spilled.push(child);
+                    }
+                }
             }
         }
     }

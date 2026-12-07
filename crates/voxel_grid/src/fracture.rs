@@ -196,7 +196,7 @@ impl Fracture {
         let mut failed = debris_groups(dims, &debris, &sites);
         failed.retain(|group| group.count >= CRUMB_CELLS);
 
-        let around = if grid.is_connected() {
+        let around = if grid.is_connected() || dims.volume() >= ASSUME_JOINED_CELLS {
             solid_around(grid, &held, &sites, anchors, dynamic_source)
         } else {
             None
@@ -740,7 +740,8 @@ const PAGE_CELLS: usize = 4096;
 /// One bit a cell of a grid, kept in pages that are made when a bit of them
 /// is first set: marking a few thousand cells of a grid of millions costs
 /// those cells and a small table, not a bit for every cell of the grid.
-struct CellBits {
+#[derive(Clone, Debug)]
+pub(crate) struct CellBits {
     /// For each page of the grid, one more than the place of its words in
     /// `words`, counted in pages; zero for a page with no bit set.
     pages: Vec<u32>,
@@ -750,7 +751,7 @@ struct CellBits {
 
 impl CellBits {
     /// No bit set, for a grid of `cells` cells.
-    fn new(cells: usize) -> Self {
+    pub(crate) fn new(cells: usize) -> Self {
         Self {
             pages: vec![0; cells.div_ceil(PAGE_CELLS)],
             words: Vec::new(),
@@ -758,7 +759,7 @@ impl CellBits {
     }
 
     /// Whether the bit of a cell is set.
-    fn holds(&self, cell: usize) -> bool {
+    pub(crate) fn holds(&self, cell: usize) -> bool {
         let Some(page) = self
             .pages
             .get(cell / PAGE_CELLS)
@@ -772,7 +773,7 @@ impl CellBits {
     }
 
     /// Sets the bit of a cell.
-    fn set(&mut self, cell: usize) {
+    pub(crate) fn set(&mut self, cell: usize) {
         let Some(slot) = self.pages.get_mut(cell / PAGE_CELLS) else {
             return;
         };
@@ -1007,6 +1008,14 @@ fn joined_outside(
 /// grid, when no group reaches an outermost layer, when two that do are not
 /// joined or the search for their join gave up, and when the group that
 /// stays would not clearly be the one a search of the whole grid retains.
+///
+/// A grid of [`ASSUME_JOINED_CELLS`] or more, such as a whole building, is
+/// searched at the first margin alone, never grown and never whole: the
+/// groups that reach the outermost layers of the boxes are taken to be
+/// joined, without a flood for the way between
+/// them, and what lies wholly inside a box comes loose. A piece that hangs
+/// by a long way round then stays, which a search of the building's tens of
+/// millions of cells in one step would have let fall.
 fn solid_around(
     grid: &Grid,
     held: &RowsWithout<'_>,
@@ -1015,29 +1024,55 @@ fn solid_around(
     dynamic_source: bool,
 ) -> Option<Around> {
     let mut steps = vec![0_usize; sites.len()];
-    for _ in 0..AROUND_ROUNDS {
+    let huge = grid.dims().volume() >= ASSUME_JOINED_CELLS;
+    let rounds = if huge { 0 } else { AROUND_ROUNDS };
+    for _ in 0..rounds {
         let margins: Vec<u32> = steps.iter().map(|&step| AROUND_MARGINS[step]).collect();
-        let unjoined = match solid_within(grid, held, (sites, &margins), (anchors, dynamic_source))
-        {
+        let unjoined = match solid_within(
+            grid,
+            held,
+            (sites, &margins),
+            (anchors, dynamic_source, false),
+        ) {
             Ok(found) => return Some(found),
             Err(unjoined) => unjoined,
         };
         if unjoined.is_empty() {
-            return None;
+            break;
         }
+        let mut exhausted = false;
         for site in unjoined {
             steps[site] += 1;
             if steps[site] >= AROUND_MARGINS.len() {
-                return None;
+                steps[site] = AROUND_MARGINS.len() - 1;
+                exhausted = true;
             }
         }
+        if exhausted {
+            break;
+        }
     }
-    None
+    if !huge {
+        return None;
+    }
+    let margins: Vec<u32> = vec![AROUND_MARGINS[0]; sites.len()];
+    solid_within(
+        grid,
+        held,
+        (sites, &margins),
+        (anchors, dynamic_source, true),
+    )
+    .ok()
 }
 
 /// Times the boxes of a fracture are searched with some of them grown before
 /// the whole grid is searched instead.
 const AROUND_ROUNDS: usize = 4;
+
+/// Cells of a grid from which a fracture never searches the whole grid when
+/// it can find the groups around the failed cells, taking the groups that
+/// reach out of the boxes to be joined.
+const ASSUME_JOINED_CELLS: usize = 1 << 22;
 
 /// The share of a grid the boxes may be together, as one in this many, for
 /// the groups to be looked for in the boxes alone: larger boxes cost about
@@ -1045,9 +1080,16 @@ const AROUND_ROUNDS: usize = 4;
 /// what stays.
 const AROUND_SHARE: usize = 4;
 
+/// The share of a grid, as one in this many, the boxes may be together when
+/// the groups that reach out of them are taken to be joined: a search of
+/// half a building around its damage costs more than a search of all of it.
+const ASSUMED_SHARE: usize = 2;
+
 /// Looks for the groups a fracture leaves in the boxes of the failed cells,
 /// each grown by its margin of `margins`, as [`solid_around`] describes.
-/// Grown boxes that overlap or touch are united first.
+/// Grown boxes that overlap or touch are united first. With `assume_joined`
+/// the groups that reach out of the boxes are taken to be joined without a
+/// search for the way between them.
 ///
 /// # Errors
 ///
@@ -1059,7 +1101,7 @@ fn solid_within(
     grid: &Grid,
     held: &RowsWithout<'_>,
     (sites, margins): (&[Site], &[u32]),
-    (anchors, dynamic_source): (Anchors, bool),
+    (anchors, dynamic_source, assume_joined): (Anchors, bool, bool),
 ) -> Result<Around, Vec<usize>> {
     let dims = grid.dims();
     let end = Coord {
@@ -1092,7 +1134,12 @@ fn solid_within(
         .map(|sites| sites.iter().map(|&site| margins[site]).max().unwrap_or(0))
         .collect();
     let cells_within: usize = grown.iter().map(cells_in).sum();
-    if cells_within * AROUND_SHARE > dims.volume() {
+    let share = if assume_joined {
+        ASSUMED_SHARE
+    } else {
+        AROUND_SHARE
+    };
+    if cells_within * share > dims.volume() {
         return Err(Vec::new());
     }
     let mut groups: Vec<Component> = Vec::new();
@@ -1121,7 +1168,10 @@ fn solid_within(
         .filter(|&index| reaches[index])
         .max_by_key(|&index| (groups[index].count, usize::MAX - index))
         .ok_or_else(Vec::new)?;
-    if let Some(home) = joined_outside(grid, held, (&groups, &homes), &reaches, (&grown, &reach)) {
+    if !assume_joined
+        && let Some(home) =
+            joined_outside(grid, held, (&groups, &homes), &reaches, (&grown, &reach))
+    {
         return Err(std::mem::take(&mut members[home]));
     }
     let merged = || {

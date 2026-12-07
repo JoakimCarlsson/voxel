@@ -27,7 +27,7 @@ options and the given window.
 
 Each fixed step runs the application's `fixed_update`, then the behaviour fixed
 updates, then `Scene::step_physics`, then that step's physics and destruction
-events, at most `max_steps_per_frame` times (4 by default, in the physics
+events, at most `max_steps_per_frame` times (2 by default, in the physics
 settings). Each frame then runs `app.update`, the behaviour frame updates, the
 user interface, the structural boundary where destruction and spawning are
 flushed, transform resolution, interpolation, audio submission and the draw.

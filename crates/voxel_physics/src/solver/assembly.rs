@@ -92,6 +92,34 @@ fn effective_mass(a: &PrepBody, b: &PrepBody, ra: Vec3, rb: Vec3, direction: Vec
     if k > 0.0 { 1.0 / k } else { 0.0 }
 }
 
+/// Most times lighter one body of a contact may be than the other as the
+/// contact sees them. A body far lighter than the one it is pressed by, as a
+/// crumb under a falling wall, cannot push back within the solver's few
+/// iterations, and the wall crushes through it; seen as this much lighter at
+/// most it holds, and its push is still small beside the wall's weight.
+const MAX_CONTACT_MASS_RATIO: f32 = 4.0;
+
+/// Returns the two bodies of a contact with the lighter one's inverse mass
+/// and inertia scaled down so that it is at most [`MAX_CONTACT_MASS_RATIO`]
+/// times lighter than the other. A fixed body, of zero inverse mass, is
+/// left as it is, and so is the body beside it.
+fn limit_mass_ratio(mut a: PrepBody, mut b: PrepBody) -> (PrepBody, PrepBody) {
+    if a.inverse_mass > 0.0 && b.inverse_mass > 0.0 {
+        let (light, heavy) = if a.inverse_mass > b.inverse_mass {
+            (&mut a, &b)
+        } else {
+            (&mut b, &a)
+        };
+        let most = MAX_CONTACT_MASS_RATIO * heavy.inverse_mass;
+        if light.inverse_mass > most {
+            let scale = most / light.inverse_mass;
+            light.inverse_mass = most;
+            light.inverse_inertia = light.inverse_inertia * scale;
+        }
+    }
+    (a, b)
+}
+
 /// Computes the relative anchor velocity of body b against body a along a
 /// direction.
 fn prep_relative_velocity(a: &PrepBody, b: &PrepBody, r: &PrepAnchors, direction: Vec3) -> f32 {
@@ -184,8 +212,10 @@ pub fn prepare_constraint(
     props: &[BodyProps],
     context: &solver::Context,
 ) -> ScalarConstraint {
-    let a = prep_body(states, props, entry.body_a);
-    let b = prep_body(states, props, entry.body_b);
+    let (a, b) = limit_mass_ratio(
+        prep_body(states, props, entry.body_a),
+        prep_body(states, props, entry.body_b),
+    );
 
     let mut c = ScalarConstraint {
         body_a: [entry.body_a],

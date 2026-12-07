@@ -434,10 +434,10 @@ impl Rigid {
         self.bullet
     }
 
-    /// Marks the body as debris or not. Debris collides with static bodies and
-    /// with bodies that are not debris, but never with other debris, so a cloud
-    /// of small pieces costs no piece against piece contacts. A change drops the body's contacts and
-    /// wakes it.
+    /// Marks the body as debris or not. Debris collides with static and
+    /// kinematic bodies only, never with another rigid body, so a cloud of
+    /// small pieces costs contacts against the world alone. A change drops
+    /// the body's contacts and wakes it.
     pub fn set_debris(&mut self, debris: bool) {
         if self.debris == debris {
             return;

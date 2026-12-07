@@ -147,10 +147,86 @@ fn a_fast_body_stops_at_a_thin_wall() {
     assert!(world.rigid_body(ball).linear_velocity().length() < 0.1);
 }
 
-/// Debris collides with the floor and with bodies that are not debris, but not
-/// with other debris.
+/// Two thin slabs, two cells thick, thrown face first at each other faster
+/// than either is thick per step, meet and stay on their own sides instead of
+/// passing through each other between two steps.
 #[test]
-fn debris_skips_other_debris() {
+fn fast_thin_slabs_do_not_pass_through_each_other() {
+    for speed in [10.0_f32, 20.0, 30.0] {
+        let mut world = World::new();
+        world.set_gravity(Vec3::new(0.0, 0.0, 0.0));
+        let slab = shape_of(collision([20, 20, 2], vec![SOLID_ID; 20 * 20 * 2]));
+        let near = add_body(&mut world, &slab, Vec3::new(0.0, 0.0, -2.0));
+        let far = add_body(&mut world, &slab, Vec3::new(0.0, 0.0, 2.0));
+        world
+            .rigid_body_mut(near)
+            .set_linear_velocity(Vec3::new(0.0, 0.0, speed));
+        world
+            .rigid_body_mut(far)
+            .set_linear_velocity(Vec3::new(0.0, 0.0, -speed));
+        for _ in 0..60 {
+            world.step();
+            let gap = world.rigid_body(far).position().z - world.rigid_body(near).position().z;
+            assert!(
+                gap > 0.15,
+                "at {speed} m/s the slabs overlap, {gap} apart for 0.2 thick"
+            );
+        }
+    }
+}
+
+/// Thin slabs spinning fast enough that their edges sweep several cells a
+/// step, drifting into a static wall two cells thick, never cut into it: the
+/// continuous phase sweeps them along their turn as well as their travel.
+#[test]
+fn spinning_slabs_do_not_cut_into_a_thin_wall() {
+    let mut world = World::new();
+    world.set_gravity(Vec3::new(0.0, 0.0, 0.0));
+    let wall = world.create_static_body();
+    let thin = shape_of(collision([2, 60, 100], vec![SOLID_ID; 2 * 60 * 100]));
+    let body = world.static_body_mut(wall);
+    body.set_transform(&Transform::new(Basis::IDENTITY, Vec3::new(0.0, 0.0, -5.0)));
+    body.add_box(&thin);
+    let slab = shape_of(collision([20, 2, 20], vec![SOLID_ID; 20 * 2 * 20]));
+    let slabs: Vec<_> = (0..6)
+        .map(|index| {
+            let handle = add_body(
+                &mut world,
+                &slab,
+                Vec3::new(-2.5, 1.0 + index as f32 * 0.7, -4.0 + index as f32 * 1.5),
+            );
+            let body = world.rigid_body_mut(handle);
+            body.set_linear_velocity(Vec3::new(3.0, 0.0, 0.0));
+            body.set_angular_velocity(Vec3::new(0.0, 0.0, 20.0 + 5.0 * index as f32));
+            handle
+        })
+        .collect();
+    for _ in 0..120 {
+        world.step();
+        for &handle in &slabs {
+            let body = world.rigid_body(handle);
+            let to_world = body.transform().compose(&body.boxes()[0].transform);
+            let voxels = body.boxes()[0].voxels.as_ref().expect("voxel slab");
+            for z in 0..20 {
+                for x in 0..20 {
+                    for y in 0..2 {
+                        let point = to_world.transform_point(voxels.cell_center(x, y, z));
+                        assert!(
+                            !(point.x > 0.04 && point.x < 0.16 && point.z.abs() < 4.9),
+                            "a slab cut into the wall at {point:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Debris collides with the floor and with no other rigid body, debris or
+/// not: a cloud of crumbs costs contacts against the world
+/// alone.
+#[test]
+fn debris_collides_with_the_world_alone() {
     let mut world = world_with_floor();
     let small = solid_cube(3);
     let first = add_body(&mut world, &small, Vec3::new(0.0, 0.0, 0.0));
@@ -175,8 +251,12 @@ fn debris_skips_other_debris() {
     run(&mut world, 120);
     let apart = world.rigid_body(second).position().x - world.rigid_body(first).position().x;
     assert!(
-        apart > 0.29,
-        "debris and a plain body collide, {apart} apart"
+        (apart - 0.1).abs() < 0.01,
+        "debris pushed a plain body, {apart} apart"
+    );
+    assert!(
+        height(&world, first).abs() < 0.01 && height(&world, second).abs() < 0.01,
+        "both rest on the floor"
     );
 }
 
@@ -300,4 +380,57 @@ fn fast_falling_bodies_reach_the_floor() {
             );
         }
     }
+}
+
+/// A heavy slab dropped flat onto a small crumb lying on the floor never
+/// crushes through it, and comes to rest on top of it: contacts between
+/// bodies of very different masses see the light one no more than a few times
+/// lighter.
+#[test]
+fn a_heavy_slab_does_not_crush_through_a_crumb() {
+    for speed in [5.0_f32, 20.0, 40.0] {
+        let mut world = world_with_floor();
+        let crumb = add_body(
+            &mut world,
+            &shape_of(collision([4, 2, 4], vec![SOLID_ID; 32])),
+            Vec3::new(0.0, 0.001, 0.0),
+        );
+        let slab = add_body(
+            &mut world,
+            &shape_of(collision([36, 2, 30], vec![SOLID_ID; 36 * 2 * 30])),
+            Vec3::new(-1.5, 0.6, -1.2),
+        );
+        world
+            .rigid_body_mut(slab)
+            .set_linear_velocity(Vec3::new(0.0, -speed, 0.0));
+        for _ in 0..240 {
+            world.step();
+            let gap = height(&world, slab) - height(&world, crumb);
+            assert!(
+                gap > 0.05,
+                "at {speed} m/s the slab sank to {gap} above the crumb, 0.2 tall"
+            );
+        }
+        let gap = height(&world, slab) - height(&world, crumb);
+        assert!(
+            (gap - 0.2).abs() < 0.03,
+            "at {speed} m/s the slab rests {gap} above the crumb, not 0.2"
+        );
+    }
+}
+
+/// Grids whose cells are all solid collide as their boxes, and a cube of them
+/// stacked on another rests on it at the height of its box.
+#[test]
+fn solid_grids_stack_as_boxes() {
+    let mut world = world_with_floor();
+    let lower = add_body(&mut world, &solid_cube(4), Vec3::new(0.0, 0.001, 0.0));
+    let upper = add_body(&mut world, &solid_cube(4), Vec3::new(0.05, 0.5, 0.05));
+    run(&mut world, 240);
+    let gap = height(&world, upper) - height(&world, lower);
+    assert!(
+        (gap - 0.4).abs() < 0.02,
+        "the upper cube rests {gap} above the lower, not 0.4"
+    );
+    assert!(world.rigid_body(upper).sleeping(), "the stack sleeps");
 }

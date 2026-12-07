@@ -26,7 +26,10 @@ from only inside the boxes of `changed`, each a lowest and a highest cell: it
 redoes the rows the boxes touch and nothing else, which is what the scene does
 after an impact chips a large body. `same_cells(&self, other)` tells whether
 two hold the same cells, whatever their material tables keep beyond the ids
-in use.
+in use. `solid_box_material(&self)` returns the material of the grid when
+every cell is solid and has the same palette id, and `None` otherwise: such a
+grid is exactly its box and collides as one. Patching a cell empty or to another
+id clears it.
 
 `shape::Index` is `u32`, the position of a shape in its body's list.
 

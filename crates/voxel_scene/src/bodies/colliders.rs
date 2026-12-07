@@ -64,7 +64,7 @@ const fn is_solid(id: u8) -> bool {
 }
 
 /// The largest extent along an axis of a debris grid.
-const DEBRIS_MAX_EXTENT: u32 = 7;
+pub(super) const DEBRIS_MAX_EXTENT: u32 = 7;
 
 /// The most solid cells a debris grid holds.
 const DEBRIS_MAX_SOLID_CELLS: usize = 50;

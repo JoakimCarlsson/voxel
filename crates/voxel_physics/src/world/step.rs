@@ -156,7 +156,7 @@ impl world::World {
             static_motions: &self.static_motions,
             deltas: &mut self.deltas,
             context,
-            pool: self.task_pool.as_ref(),
+            pool: world::step_pool(&self.task_pool, self.awake_bodies.len()),
         };
         self.contact_solver.solve(&mut inputs);
         stats.contact_colors = graph.used_colors();

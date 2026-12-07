@@ -180,13 +180,14 @@ impl BroadPhase {
     }
 
     /// Reports every overlapping pair for the moved proxies in buffer slots
-    /// `begin..end`, calling `on_pair(first, second)`. A rigid proxy queries
-    /// the rigid, static and kinematic trees, and the debris tree unless it
-    /// is debris itself; a static proxy queries both rigid trees. Pairs of shapes of one rigid body are skipped, as are pairs of two
-    /// debris shapes, and a pair of two
-    /// moved proxies is reported once, by the one with the larger id. The
-    /// first of a pair is the non-static proxy, or the one with the smaller id
-    /// of two rigid proxies.
+    /// `begin..end`, calling `on_pair(first, second)`. A rigid proxy that is
+    /// not debris queries the rigid, static and kinematic trees; a debris
+    /// proxy queries only the static and kinematic trees, so debris collides
+    /// with the world alone and never with another body; a static proxy
+    /// queries both rigid trees. Pairs of shapes of one rigid body are
+    /// skipped, and a pair of two moved proxies is reported once, by the one
+    /// with the larger id. The first of a pair is the non-static proxy, or the
+    /// one with the smaller id of two rigid proxies.
     pub fn query_moved<F>(&self, begin: usize, end: usize, mut on_pair: F)
     where
         F: FnMut(ProxyId, ProxyId),
@@ -200,9 +201,11 @@ impl BroadPhase {
                 let found_id = tree.user_data(node) as ProxyId;
                 self.visit_candidate(query_id, found_id, &mut on_pair)
             };
-            self.dynamic_tree
-                .query(&query.fat_aabb, |node| visit(&self.dynamic_tree, node));
             if !query.debris {
+                self.dynamic_tree
+                    .query(&query.fat_aabb, |node| visit(&self.dynamic_tree, node));
+            }
+            if query.is_static {
                 self.debris_tree
                     .query(&query.fat_aabb, |node| visit(&self.debris_tree, node));
             }
@@ -348,7 +351,7 @@ impl BroadPhase {
         if !query.is_static && !found.is_static && query.reference.rigid == found.reference.rigid {
             return true;
         }
-        if query.debris && found.debris {
+        if (query.debris || found.debris) && !query.is_static && !found.is_static {
             return true;
         }
         if found.moved && found_id < query_id {

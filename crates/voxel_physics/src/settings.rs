@@ -51,7 +51,7 @@ impl Default for Settings {
             gravity: Vec3::new(0.0, -9.81, 0.0),
             fixed_step_seconds: 1.0 / 60.0,
             substeps: 4,
-            max_steps_per_frame: 4,
+            max_steps_per_frame: 2,
             contact_hertz: 30.0,
             contact_damping_ratio: 10.0,
             contact_push_out_speed: 3.0,

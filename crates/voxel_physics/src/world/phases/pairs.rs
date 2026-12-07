@@ -7,7 +7,7 @@
 )]
 
 use crate::collision;
-use crate::collision::voxel_narrow::{self, Clusters, Collider};
+use crate::collision::voxel_narrow::{self, Clusters, Collider, Lookahead};
 use crate::contact::events;
 use crate::contact::recycle;
 use crate::contact::refresh_manifold;
@@ -16,8 +16,10 @@ use crate::parallel::shared;
 use crate::shape;
 use crate::shape::pair_key;
 use crate::world;
+use crate::world::phases::continuous;
 use std::ops::Range;
-use voxel_math::Vec3;
+use voxel_math::{Aabb, Vec3};
+use voxel_tasks::Pool;
 
 use crate::collision::BroadPhase;
 use crate::contact::{
@@ -31,6 +33,257 @@ const QUERY_GRAIN: usize = 64;
 
 /// Awake contacts a thread claims at a time in the narrowphase.
 const COLLIDE_GRAIN: usize = 16;
+
+/// Fraction of the finer feature of a pair, a cell or the thinnest side of a
+/// box, that the pair must close in a step before the narrowphase looks ahead
+/// to where the shapes meet; slower pairs sink in less than the cell
+/// separating axes can resolve.
+const LOOK_AHEAD_FRACTION: f32 = 0.5;
+
+/// Most finest features of a pair the narrowphase reaches beyond the
+/// speculative distance for a fast pair, which bounds the cells it scans.
+const MAX_REACH_FEATURES: f32 = 6.0;
+
+/// How a pair that involves a voxel shape closes during the coming step.
+#[derive(Clone, Copy, Debug)]
+enum Approach {
+    /// The narrowphase runs at the poses of the shapes.
+    Near(Reach),
+    /// The shapes meet after the first shape moves by `lead` relative to the
+    /// second: the narrowphase runs there and its points are moved back as
+    /// speculative points.
+    Ahead {
+        /// Relative motion of the first shape to where the shapes meet.
+        lead: Vec3,
+        /// How far the narrowphase looks there.
+        reach: Reach,
+    },
+    /// The shapes do not meet during the step.
+    Clear,
+}
+
+/// How far beyond the speculative distance the narrowphase of a pair looks.
+#[derive(Clone, Copy, Debug)]
+struct Reach {
+    /// Relative travel of the first shape in the step.
+    travel: Vec3,
+    /// Relative travel left where the narrowphase runs.
+    rest: Vec3,
+    /// Most extra speculative distance.
+    most: f32,
+    /// Least closing along a normal that is worth looking further for.
+    least: f32,
+    /// How far a point of either shape can move by its body turning in the
+    /// step, which points may close by beyond the travel.
+    spread: f32,
+}
+
+/// Returns the edge of the finest feature of a shape: its cell, or twice its
+/// smallest half extent.
+fn finest_feature(shape: &shape::Cuboid) -> f32 {
+    match &shape.voxels {
+        Some(voxels) => voxels.size(),
+        None => {
+            2.0 * shape
+                .half_extents
+                .x
+                .min(shape.half_extents.y)
+                .min(shape.half_extents.z)
+        }
+    }
+}
+
+/// Finds how a pair closes during the coming step. A pair whose relative
+/// travel exceeds both the speculative distance and a quarter of its finest
+/// feature, `least`, may need more than the speculative distance: a pair
+/// that touched last step is looked at where it is, and any other pair of
+/// two rigid bodies is swept to where its shapes meet and looked at there.
+/// The narrowphase then looks further along the normals it finds by as much
+/// as the travel left closes along them, up to a few features: a fast thin
+/// shape is so stopped by speculative points instead of passing through the
+/// other within one step. A rigid body that has yet to reach a static one is
+/// left to the continuous phase, which moves it back to where they meet.
+fn approach(inputs: &CollideInputs, contact: &Contact, poses: &recycle::Poses) -> Approach {
+    let shapes = inputs.shapes;
+    let travel = inputs.travel_of(contact.shape_a) - inputs.travel_of(contact.shape_b);
+    let shape_a = shapes.shape_of(contact.shape_a);
+    let shape_b = shapes.shape_of(contact.shape_b);
+    let speculative = inputs.tolerances.speculative_distance;
+    let feature = finest_feature(shape_a).min(finest_feature(shape_b));
+    let least = (LOOK_AHEAD_FRACTION * feature).max(speculative);
+    let reach = Reach {
+        travel,
+        rest: travel,
+        most: MAX_REACH_FEATURES * feature,
+        least,
+        spread: inputs.arc_of(contact.shape_a) + inputs.arc_of(contact.shape_b),
+    };
+    let distance = travel.length();
+    if distance + reach.spread <= least {
+        return Approach::Near(Reach { most: 0.0, ..reach });
+    }
+    if contact.manifold.point_count > 0 {
+        return Approach::Near(reach);
+    }
+    if contact.shape_a.is_static() || contact.shape_b.is_static() {
+        return Approach::Near(Reach { most: 0.0, ..reach });
+    }
+    let bounds_a = collision::box_aabb(&poses.a);
+    let swept = bounds_a.merge(&Aabb::new(bounds_a.min + travel, bounds_a.max + travel));
+    if !swept.overlaps(&collision::box_aabb(&poses.b).grow(speculative + reach.spread)) {
+        return Approach::Clear;
+    }
+    if collision::boxes_swept_apart(
+        &poses.a,
+        &poses.b,
+        (travel, contact.manifold.separating_axis),
+        speculative + reach.spread,
+    ) {
+        return Approach::Clear;
+    }
+    let fraction = match continuous::time_of_contact(
+        (shape_a, &poses.a),
+        travel,
+        (shape_b, &poses.b),
+        inputs.tolerances,
+    ) {
+        None => return Approach::Clear,
+        Some(fraction) => fraction,
+    };
+    let lead = travel * fraction;
+    if lead.dot(lead) <= speculative * speculative {
+        Approach::Near(reach)
+    } else {
+        Approach::Ahead {
+            lead,
+            reach: Reach {
+                rest: travel - lead,
+                ..reach
+            },
+        }
+    }
+}
+
+/// Scans a pair with its shapes at `poses` within the speculative distance,
+/// and once more as far beyond it as the travel left closes along the
+/// normals found, up to the most of `reach`, when that is at least its
+/// least. The second scan looks along the travel left only. `known` is how
+/// far the travel left closes along the normals the pair had last step:
+/// when that already reaches the least, the pair is scanned once, that far.
+fn scan_reaching(
+    inputs: &CollideInputs,
+    contact: &Contact,
+    poses: &recycle::Poses,
+    (reach, known): (&Reach, f32),
+    worker: &mut CollideWorker,
+) -> Clusters {
+    let known = known.min(reach.most);
+    let closing = if known >= reach.least {
+        known
+    } else {
+        let clusters = scan_voxel_pair(
+            inputs.shapes,
+            inputs.tolerances,
+            contact,
+            poses,
+            &mut worker.scratch,
+            (
+                inputs.pool,
+                &Lookahead {
+                    heading: static_heading(contact, reach),
+                    checked: true,
+                    ..Lookahead::default()
+                },
+            ),
+        );
+        let closing = clusters.manifolds[..clusters.count]
+            .iter()
+            .map(|manifold| reach.rest.dot(manifold.normal))
+            .fold(0.0, f32::max)
+            .min(reach.most);
+        if closing < reach.least {
+            return clusters;
+        }
+        closing
+    };
+    scan_voxel_pair(
+        inputs.shapes,
+        inputs.tolerances,
+        contact,
+        poses,
+        &mut worker.scratch,
+        (
+            inputs.pool,
+            &Lookahead {
+                sweep: reach.rest,
+                reach: closing,
+                heading: static_heading(contact, reach),
+                checked: true,
+            },
+        ),
+    )
+}
+
+/// Returns the relative travel of a pair that involves a static shape, which
+/// parts shapes that sank deep into each other back the way the rigid one
+/// came, and nothing for two rigid bodies, which are parted along their
+/// shallowest axis.
+fn static_heading(contact: &Contact, reach: &Reach) -> Vec3 {
+    if contact.shape_a.is_static() || contact.shape_b.is_static() {
+        reach.travel
+    } else {
+        Vec3::ZERO
+    }
+}
+
+/// Returns tolerances whose speculative distance reaches `reach` further.
+fn widened(tolerances: &collision::Tolerances, reach: f32) -> collision::Tolerances {
+    collision::Tolerances {
+        speculative_distance: tolerances.speculative_distance + reach,
+        ..*tolerances
+    }
+}
+
+/// Moves the manifolds found with the first shape moved ahead by `lead` back
+/// to where the shapes are: each point moves back by half the lead, the
+/// middle between the surfaces, and its separation grows by the part of the
+/// lead along the normal.
+fn move_back(clusters: &mut Clusters, lead: Vec3) {
+    let half = lead * 0.5;
+    for manifold in &mut clusters.manifolds[..clusters.count] {
+        let closing = lead.dot(manifold.normal);
+        for point in &mut manifold.points[..manifold.point_count as usize] {
+            point.point -= half;
+            point.separation += closing;
+        }
+    }
+}
+
+/// Drops the manifolds a pair cannot close during the step: those whose
+/// nearest point lies farther apart than the speculative distance plus the
+/// part of the relative `travel` of the first shape along their normal. A
+/// manifold beside a shape that slides past the other is dropped this way,
+/// and only those ahead of it are kept. A kept manifold keeps all its points,
+/// so that the far side of a shape that strikes at an edge and turns stays
+/// held. `speculative` includes how far the bodies can turn the points
+/// closer.
+fn keep_reachable(clusters: &mut Clusters, travel: Vec3, speculative: f32) {
+    let mut kept = 0;
+    for index in 0..clusters.count {
+        let manifold = clusters.manifolds[index];
+        let limit = speculative + travel.dot(manifold.normal).max(0.0);
+        let nearest = manifold.points[..manifold.point_count as usize]
+            .iter()
+            .map(|point| point.separation)
+            .fold(f32::MAX, f32::min);
+        if nearest <= limit {
+            clusters.manifolds[kept] = manifold;
+            clusters.materials[kept] = clusters.materials[index];
+            kept += 1;
+        }
+    }
+    clusters.count = kept;
+}
 
 /// Which manifold each contact of a pair that involves a voxel shape takes.
 #[derive(Clone, Copy, Debug)]
@@ -153,13 +406,15 @@ fn recycle_sibling(
 }
 
 /// Scans the cells of a pair that involves a voxel shape and returns its
-/// manifolds, one for each contact normal.
+/// manifolds, one for each contact normal; the scan runs on `pool` when one
+/// is given and looks ahead as `look` asks.
 fn scan_voxel_pair(
     shapes: &ShapeLookup,
     tolerances: &collision::Tolerances,
     contact: &Contact,
     poses: &recycle::Poses,
     scratch: &mut voxel_narrow::Scratch,
+    scan: (Option<&Pool>, &Lookahead),
 ) -> Clusters {
     let shape_a = shapes.shape_of(contact.shape_a);
     let shape_b = shapes.shape_of(contact.shape_b);
@@ -169,6 +424,7 @@ fn scan_voxel_pair(
             (&poses.b, second),
             tolerances,
             scratch,
+            scan,
         ),
         (Some(first), None) => voxel_narrow::collide_voxels_with_scratch(
             (&poses.a, first),
@@ -176,6 +432,7 @@ fn scan_voxel_pair(
             tolerances,
             &[],
             scratch,
+            scan,
         ),
         (None, Some(second)) => voxel_narrow::collide_box_voxels_with_scratch(
             (&poses.a, &shape_a.material),
@@ -183,15 +440,36 @@ fn scan_voxel_pair(
             tolerances,
             &[],
             scratch,
+            scan,
         ),
         (None, None) => Clusters::default(),
     }
 }
 
+/// Returns how far the travel left of a pair closes along the normals its
+/// contact and siblings had last step, at most: zero when none had points.
+///
+/// Sound because the siblings of a contact are owned by it, and only the
+/// thread that holds the owner reaches them.
+fn known_closing(contact: &Contact, contacts: &shared::Slice<Contact>, reach: &Reach) -> f32 {
+    std::iter::once(contact.manifold)
+        .chain(
+            contact
+                .siblings
+                .iter()
+                .filter(|&&sibling| sibling != NULL_LINK)
+                .map(|&sibling| unsafe { contacts.get(sibling as usize) }.manifold),
+        )
+        .filter(|manifold| manifold.point_count > 0)
+        .map(|manifold| reach.rest.dot(manifold.normal))
+        .fold(0.0, f32::max)
+}
+
 /// Collides a pair that involves a voxel shape, with the contacts the contact
 /// of the pair owns.
 ///
-/// The manifolds are reused when the shapes barely moved. A pair that holds no
+/// The manifolds are reused when the shapes barely moved and the step cannot
+/// close them by more than the speculative distance. A pair that holds no
 /// points and whose bounding boxes are apart, along the axis that parted them
 /// last time or any other, is left as it is. Otherwise the cells are scanned
 /// and the manifolds, one for each contact normal, are handed to the contacts;
@@ -212,7 +490,14 @@ fn collide_voxel_contact(
         a: inputs.shapes.pose_of(contact.shape_a),
         b: inputs.shapes.pose_of(contact.shape_b),
     };
-    if inputs.recycling_enabled && recycle::try_reuse(contact, &poses, tolerances) {
+    let approach = approach(inputs, contact, &poses);
+    let slow = match &approach {
+        Approach::Near(reach) => {
+            reach.most == 0.0 || known_closing(contact, contacts, reach) < reach.least
+        }
+        _ => false,
+    };
+    if inputs.recycling_enabled && slow && recycle::try_reuse(contact, &poses, tolerances) {
         worker.recycled += 1;
         if contact.touching != contact.linked {
             worker.changes.push(id << 1);
@@ -230,12 +515,24 @@ fn collide_voxel_contact(
         }
         return;
     }
-    let apart = collision::boxes_apart(
-        &poses.a,
-        &poses.b,
-        contact.manifold.separating_axis,
-        tolerances,
-    );
+    let apart = match approach {
+        Approach::Near(_) if contact.manifold.point_count > 0 => None,
+        Approach::Near(reach) => collision::boxes_apart(
+            &poses.a,
+            &poses.b,
+            contact.manifold.separating_axis,
+            &widened(
+                tolerances,
+                if reach.most > 0.0 {
+                    reach.travel.length() + reach.spread
+                } else {
+                    0.0
+                },
+            ),
+        ),
+        Approach::Ahead { .. } => None,
+        Approach::Clear => Some(contact.manifold.separating_axis),
+    };
     let idle = contact.manifold.point_count == 0
         && contact.siblings.iter().all(|&sibling| {
             sibling == NULL_LINK
@@ -253,15 +550,31 @@ fn collide_voxel_contact(
         }
         return;
     }
-    let clusters = match apart {
-        Some(_) => Clusters::default(),
-        None => scan_voxel_pair(
-            inputs.shapes,
-            tolerances,
-            contact,
-            &poses,
-            &mut worker.scratch,
-        ),
+    let clusters = match (apart, approach) {
+        (Some(_), _) | (None, Approach::Clear) => Clusters::default(),
+        (None, Approach::Ahead { lead, reach }) => {
+            let mut ahead = poses;
+            ahead.a.center += lead;
+            let rest = reach.rest.length();
+            let mut clusters = scan_reaching(inputs, contact, &ahead, (&reach, rest), worker);
+            move_back(&mut clusters, lead);
+            keep_reachable(
+                &mut clusters,
+                reach.travel,
+                tolerances.speculative_distance + reach.spread,
+            );
+            clusters
+        }
+        (None, Approach::Near(reach)) => {
+            let known = known_closing(contact, contacts, &reach);
+            let mut clusters = scan_reaching(inputs, contact, &poses, (&reach, known), worker);
+            keep_reachable(
+                &mut clusters,
+                reach.travel,
+                tolerances.speculative_distance + reach.spread,
+            );
+            clusters
+        }
     };
     let plan = plan_clusters(id, contact.siblings, &clusters, |contact_id| {
         if contact_id == id {
@@ -343,6 +656,30 @@ fn collide_contact(
     }
 }
 
+/// Cells of the overlap of the fat boxes of a voxel pair, of the finer
+/// grid, above which the pair is handed out on its own, before the others.
+const LARGE_PAIR_CELLS: f32 = 4096.0;
+
+/// Threads per large pair below which the large pairs are scanned one after
+/// the other, each with its rows split over the threads, and above which they
+/// are handed out one to a thread.
+const LARGE_PAIRS_PER_THREAD: usize = 4;
+
+/// Tells whether the fat boxes of a pair that involves a voxel shape overlap
+/// by more than [`LARGE_PAIR_CELLS`] cells of its finer grid, too many for
+/// one thread to scan while the others wait.
+fn is_large(inputs: &CollideInputs, contact: &Contact) -> bool {
+    let a = inputs.broad_phase.fat_aabb(contact.proxy_a);
+    let b = inputs.broad_phase.fat_aabb(contact.proxy_b);
+    let extent = (a.max.min(b.max) - a.min.max(b.min)).max(Vec3::ZERO);
+    let cell = [contact.shape_a, contact.shape_b]
+        .iter()
+        .filter_map(|&shape| inputs.shapes.shape_of(shape).voxels.as_ref())
+        .map(|voxels| voxels.size())
+        .fold(f32::MAX, f32::min);
+    extent.x * extent.y * extent.z > LARGE_PAIR_CELLS * cell * cell * cell
+}
+
 /// What the narrowphase reads, shared by all threads.
 struct CollideInputs<'a> {
     /// Shape and pose lookup.
@@ -351,8 +688,41 @@ struct CollideInputs<'a> {
     broad_phase: &'a BroadPhase,
     /// Collision tolerances.
     tolerances: &'a collision::Tolerances,
+    /// Gravity of the step.
+    gravity: Vec3,
+    /// Length of the step in seconds.
+    dt: f32,
     /// Whether manifolds may be reused.
     recycling_enabled: bool,
+    /// The pool the rows of cells of a large pair are split over.
+    pool: Option<&'a Pool>,
+    /// How each rigid body slot moves in the step, as
+    /// [`world::World::fill_body_motions`] found it.
+    motions: &'a [(Vec3, f32)],
+}
+
+impl CollideInputs<'_> {
+    /// Returns how far the body of a shape is expected to move in the step;
+    /// a static body moves at its kinematic velocity.
+    fn travel_of(&self, reference: shape::Ref) -> Vec3 {
+        if reference.is_static() {
+            self.shapes.travel_of(reference, self.gravity, self.dt)
+        } else {
+            self.motions[reference.rigid.index as usize].0
+        }
+    }
+
+    /// Returns how far a point of a shape can move in the step by its body
+    /// turning: the angular speed of the body times the step times the
+    /// diagonal of the shape.
+    fn arc_of(&self, reference: shape::Ref) -> f32 {
+        if reference.is_static() {
+            self.shapes.arc_of(reference, self.dt)
+        } else {
+            let half = self.shapes.shape_of(reference).half_extents;
+            self.motions[reference.rigid.index as usize].1 * (2.0 * half.length())
+        }
+    }
 }
 
 /// The buffers of one thread of the narrowphase and what it found, kept
@@ -369,6 +739,26 @@ pub(crate) struct CollideWorker {
     /// Manifolds of the voxel pairs that need another contact created before
     /// they can be handed out.
     deferred: Vec<(u32, Clusters)>,
+}
+
+impl world::World {
+    /// Fills the expected motion of every rigid body slot for the coming
+    /// step: the travel and angular speed times the step of each awake body,
+    /// and nothing for the others, which do not move. A pair reads the two
+    /// entries of its bodies instead of the bodies themselves.
+    fn fill_body_motions(&mut self) {
+        let dt = self.settings.fixed_step_seconds;
+        self.body_motions.clear();
+        self.body_motions
+            .resize(self.bodies.len(), (Vec3::ZERO, 0.0));
+        for &slot in &self.awake_bodies {
+            let body = self.rigid_bodies.at(self.bodies[slot as usize].handle);
+            self.body_motions[slot as usize] = (
+                self.step_travel(body),
+                body.angular_velocity().length() * dt,
+            );
+        }
+    }
 }
 
 impl world::World {
@@ -395,7 +785,7 @@ impl world::World {
     /// pairs another block already created.
     pub(crate) fn update_pairs(&mut self) {
         let moved = self.broad_phase.moved_count();
-        let blocks = blocks::map(self.task_pool.as_ref(), moved, QUERY_GRAIN, |range| {
+        let blocks = blocks::map(self.pool(), moved, QUERY_GRAIN, |range| {
             self.find_new_pairs(range)
         });
         for block in blocks {
@@ -423,12 +813,16 @@ impl world::World {
     /// Runs the narrowphase on the awake contacts and applies the touching
     /// changes it found.
     ///
-    /// Threads claim small blocks of contact ids as they go, so a few pairs
-    /// that cost far more than the rest do not hold one thread back. A contact
-    /// is updated from its own state alone, so the outcome does not depend on
-    /// which thread took it: the changes are sorted by id before they are
-    /// applied, and the manifolds that need a new contact are handed out in
-    /// id order.
+    /// A voxel pair whose bounds overlap by many cells costs far more than the
+    /// rest. When there are few such pairs for the threads, they are scanned
+    /// first, one after the other, with the rows of cells of each split over
+    /// the threads. Otherwise they are handed out first, one to a thread, and
+    /// the other pairs after them in small blocks that the threads claim as
+    /// they go, so that the threads finish together instead of waiting on the
+    /// one that drew the costliest pair last. A contact is updated from its
+    /// own state alone, so the outcome does not depend on which thread took
+    /// it: the changes are sorted by id before they are applied, and the
+    /// manifolds that need a new contact are handed out in id order.
     ///
     /// Sound because the ids of the awake contacts are distinct, each is
     /// claimed by one thread, and each thread has its own worker.
@@ -439,29 +833,66 @@ impl world::World {
         self.awake_contact_ids(&mut ids);
         self.changed_ids.clear();
         let mut workers = std::mem::take(&mut self.collide_workers);
+        self.fill_body_motions();
         let shapes = ShapeLookup {
             rigid_bodies: &self.rigid_bodies,
             static_bodies: &self.static_bodies,
         };
+        let pool = world::step_pool(&self.task_pool, self.awake_bodies.len());
         let inputs = CollideInputs {
             shapes: &shapes,
             broad_phase: &self.broad_phase,
             tolerances: &tolerances,
             recycling_enabled,
+            gravity: self.settings.gravity,
+            dt: self.settings.fixed_step_seconds,
+            motions: &self.body_motions,
+            pool: None,
         };
         let contacts = shared::Slice::new(&mut self.contacts.contacts);
+        let mut large = std::mem::take(&mut self.collide_large);
+        large.clear();
+        if pool.is_some() {
+            ids.retain(|&id| {
+                let contact = unsafe { contacts.get(id as usize) };
+                let costly = is_large(&inputs, contact);
+                if costly {
+                    large.push(id);
+                }
+                !costly
+            });
+        }
+        let threads = pool.map_or(1, |pool| pool.thread_count() as usize);
+        if large.len() * LARGE_PAIRS_PER_THREAD <= threads {
+            let split = CollideInputs { pool, ..inputs };
+            for &id in &large {
+                let contact = unsafe { contacts.get_mut(id as usize) };
+                collide_contact(&split, &contacts, id, contact, &mut workers[0]);
+            }
+            large.clear();
+        }
+        let units = large.len() + ids.len().div_ceil(COLLIDE_GRAIN);
         blocks::run_with_state(
-            self.task_pool.as_ref(),
-            ids.len(),
-            COLLIDE_GRAIN,
+            pool,
+            units,
+            1,
             &mut workers,
             |worker: &mut CollideWorker, range| {
-                for &id in &ids[range] {
-                    let contact = unsafe { contacts.get_mut(id as usize) };
-                    collide_contact(&inputs, &contacts, id, contact, worker);
+                for unit in range {
+                    let block = if unit < large.len() {
+                        &large[unit..=unit]
+                    } else {
+                        let start = (unit - large.len()) * COLLIDE_GRAIN;
+                        &ids[start..ids.len().min(start + COLLIDE_GRAIN)]
+                    };
+                    for &id in block {
+                        let contact = unsafe { contacts.get_mut(id as usize) };
+                        collide_contact(&inputs, &contacts, id, contact, worker);
+                    }
                 }
             },
         );
+        self.collide_large = large;
         let mut deferred = std::mem::take(&mut self.collide_deferred);
         for worker in &mut workers {
             stats.recycled_contacts += worker.recycled;

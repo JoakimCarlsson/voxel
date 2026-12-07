@@ -52,6 +52,9 @@ pub struct VoxelCollision {
     materials: Vec<Material>,
     /// Number of solid cells.
     solid_count: u32,
+    /// The palette id of every cell when all are solid and share one, which
+    /// makes the grid a plain box. Chipping a cell clears it for good.
+    uniform: Option<u8>,
     /// Mass properties of the solid cells, summed the first time they are
     /// asked for: a static body never needs them.
     mass: OnceLock<VoxelMass>,
@@ -110,6 +113,10 @@ impl VoxelCollision {
                 .collect(),
         };
         let solid_count = flags.iter().filter(|&&flag| flag != 0).count() as u32;
+        let uniform = (solid_count as usize == count)
+            .then(|| ids.first().copied())
+            .flatten()
+            .filter(|&first| ids.iter().all(|&id| id == first));
         let mut collision = Self {
             dims,
             size,
@@ -118,6 +125,7 @@ impl VoxelCollision {
             surface_rows: vec![[1, 0]; dims[1] as usize * dims[2] as usize],
             materials: table,
             solid_count,
+            uniform,
             mass: OnceLock::new(),
         };
         collision.mark_open_faces();
@@ -146,6 +154,12 @@ impl VoxelCollision {
     /// Returns the number of solid cells.
     pub const fn solid_count(&self) -> u32 {
         self.solid_count
+    }
+
+    /// Returns the material of the grid when every cell is solid and has the
+    /// same palette id: the grid is then exactly its box and collides as one.
+    pub fn solid_box_material(&self) -> Option<&Material> {
+        self.uniform.map(|id| &self.materials[usize::from(id)])
     }
 
     /// Returns the mass properties of the solid cells, summing them on the
@@ -179,6 +193,12 @@ impl VoxelCollision {
             return 0;
         }
         self.flags[index_of(self.dims, x as u32, y as u32, z as u32)]
+    }
+
+    /// Returns the flag bytes of a valid row, indexed by x.
+    pub(crate) fn row_flags(&self, y: i32, z: i32) -> &[u8] {
+        let start = index_of(self.dims, 0, y as u32, z as u32);
+        &self.flags[start..start + self.dims[0] as usize]
     }
 
     /// Returns the surface-cell range of a valid row clipped to inclusive x bounds.
@@ -406,6 +426,9 @@ impl VoxelCollision {
                         self.ids[index] = id;
                         self.flags[index] = if is { SOLID } else { 0 };
                         self.solid_count = self.solid_count + u32::from(is) - u32::from(was);
+                        if !is || self.uniform != Some(id) {
+                            self.uniform = None;
+                        }
                         highest = highest.max(id);
                     }
                 }
@@ -426,22 +449,22 @@ impl VoxelCollision {
                 from[2].saturating_sub(1)..=(to[2] + 1).min(last[2]),
             )
         };
-        for (across, deep) in changed.iter().map(rows_of) {
-            for z in deep {
-                for y in across.clone() {
-                    let row = nx * (y + ny * z);
-                    for flag in &mut self.flags[row..row + nx] {
-                        *flag &= SOLID;
-                    }
-                }
+        let mut rows: Vec<usize> = changed
+            .iter()
+            .map(rows_of)
+            .flat_map(|(across, deep)| {
+                deep.flat_map(move |z| across.clone().map(move |y| y + ny * z))
+            })
+            .collect();
+        rows.sort_unstable();
+        rows.dedup();
+        for &row in &rows {
+            for flag in &mut self.flags[nx * row..nx * row + nx] {
+                *flag &= SOLID;
             }
         }
-        for (across, deep) in changed.iter().map(rows_of) {
-            for z in deep {
-                for y in across.clone() {
-                    self.mark_row(y, z);
-                }
-            }
+        for &row in &rows {
+            self.mark_row(row % ny, row / ny);
         }
     }
 
@@ -457,7 +480,7 @@ impl VoxelCollision {
         }
         let dims = self.dims;
         let half = self.half_extents();
-        let mut moments = vec![Moments::default(); PALETTE_SIZE];
+        let mut moments = vec![Moments::default(); self.materials.len()];
         let mut index = 0;
         for z in 0..dims[2] {
             for y in 0..dims[1] {

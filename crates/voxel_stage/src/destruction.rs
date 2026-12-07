@@ -316,14 +316,27 @@ impl BodiesHost for StageHost<'_> {
         self.stage.sim.settings
     }
 
-    /// The impacts of the step that just ran that close fast enough.
+    /// The impacts of the step that just ran that close fast enough. An
+    /// impact of a debris body is left out: a crumb neither
+    /// breaks what it strikes nor breaks further itself, so the rubble of a
+    /// blast does not stress the building it rains on cell by cell, a
+    /// thousand impacts a step.
     fn impacts(&mut self, minimum_closing_speed: f32) -> Vec<Impact> {
-        self.stage
-            .sim
-            .world
+        let world = &self.stage.sim.world;
+        let debris = |shape: voxel_physics::shape::Ref| {
+            !shape.is_static()
+                && world
+                    .find_rigid_body(shape.rigid)
+                    .is_some_and(voxel_physics::body::Rigid::debris)
+        };
+        world
             .impacts()
             .iter()
-            .filter(|impact| impact.closing_speed >= minimum_closing_speed)
+            .filter(|impact| {
+                impact.closing_speed >= minimum_closing_speed
+                    && !debris(impact.shape_a)
+                    && !debris(impact.shape_b)
+            })
             .map(|impact| Impact {
                 shape_a: shape_ref(impact.shape_a),
                 shape_b: shape_ref(impact.shape_b),

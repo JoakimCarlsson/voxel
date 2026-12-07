@@ -28,6 +28,17 @@ use crate::world::{BodyProxies, BodyRecord, Island, ShapeLookup, SleepingSet, de
 /// Most threads the automatic thread count picks.
 const MAX_AUTOMATIC_THREADS: u32 = 16;
 
+/// Awake bodies below which a step runs on the calling thread alone.
+const PARALLEL_BODIES: usize = 256;
+
+/// Returns the worker pool the phases of a step with `awake` awake bodies
+/// run on: none when there are fewer than [`PARALLEL_BODIES`], whose work is
+/// so small that waking the workers costs more than it saves. The phases give
+/// the same results with or without the pool.
+pub(crate) fn step_pool(pool: &Option<Pool>, awake: usize) -> Option<&Pool> {
+    pool.as_ref().filter(|_| awake >= PARALLEL_BODIES)
+}
+
 /// The available parallelism up to which every thread is used.
 const EVERY_THREAD_LIMIT: u32 = 8;
 
@@ -123,10 +134,16 @@ pub struct World {
     pub(crate) collide_ids: Vec<u32>,
     /// Manifolds waiting for a contact to be created, reused between steps.
     pub(crate) collide_deferred: Vec<(u32, crate::collision::voxel_narrow::Clusters)>,
+    /// Ids of the costly voxel pairs of the narrowphase, handed out first.
+    pub(crate) collide_large: Vec<u32>,
     /// Indices into the active bodies of the bullets that moved fast.
     pub(crate) bullet_indices: Vec<u32>,
     /// Travel of each active body at the start of the bullet phase.
     pub(crate) travel_snapshot: Vec<Vec3>,
+    /// How each rigid body slot is expected to move in the coming step,
+    /// filled at the start of the narrowphase: its travel and its angular
+    /// speed times the step, zero for a body that is not awake.
+    pub(crate) body_motions: Vec<(Vec3, f32)>,
     /// Ended events found while applying contact changes.
     pub(crate) ended_events: Vec<contact::Event>,
     /// Ids of the touching contacts, colour by colour.
@@ -198,8 +215,10 @@ impl World {
             collide_workers: Vec::new(),
             collide_ids: Vec::new(),
             collide_deferred: Vec::new(),
+            collide_large: Vec::new(),
             bullet_indices: Vec::new(),
             travel_snapshot: Vec::new(),
+            body_motions: Vec::new(),
             ended_events: Vec::new(),
             touching_ids: Vec::new(),
             impacts: Vec::new(),
@@ -399,16 +418,24 @@ impl World {
     }
 
     /// Resolves the thread count of the settings: zero picks one from the
-    /// available parallelism with [`automatic_threads`].
+    /// available parallelism with [`automatic_threads`]. The parallelism is
+    /// read once per process: reading it walks the scheduler affinity and the
+    /// control groups, which costs more than a small step.
     fn resolved_thread_count(&self) -> u32 {
+        static AVAILABLE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
         match self.settings.worker_threads {
-            0 => automatic_threads(
-                std::thread::available_parallelism().map_or(1, |count| count.get() as u32),
-            ),
+            0 => automatic_threads(*AVAILABLE.get_or_init(|| {
+                std::thread::available_parallelism().map_or(1, |count| count.get() as u32)
+            })),
             threads => threads,
         }
     }
 
+    /// Returns the worker pool the phases of the step run on, as
+    /// [`step_pool`] picks it.
+    pub(crate) fn pool(&self) -> Option<&Pool> {
+        step_pool(&self.task_pool, self.awake_bodies.len())
+    }
     /// Creates, replaces or drops the worker pool so that it matches the
     /// thread count of the settings. One thread or fewer needs no pool.
     pub(crate) fn sync_task_pool(&mut self) {
@@ -498,6 +525,15 @@ impl World {
     /// Returns the number of steps run.
     pub fn step_index(&self) -> u64 {
         self.step_index
+    }
+
+    /// Returns how far a rigid body is expected to move in the coming step.
+    pub(crate) fn step_travel(&self, body: &Rigid) -> Vec3 {
+        crate::world::resolve::rigid_travel(
+            body,
+            self.settings.gravity,
+            self.settings.fixed_step_seconds,
+        )
     }
 
     /// Returns the distance within which contacts are created before touching.

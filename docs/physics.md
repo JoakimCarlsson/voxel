@@ -109,12 +109,15 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   kept in body space and rotated into world space after every step.
 - **Broadphase** keeps four dynamic AABB trees, one for static shapes, one
   for kinematic static shapes, which move, and separate trees for ordinary
-  rigid shapes and debris. Debris queries skip
-  the debris tree, while ordinary rigid and static shapes query both rigid
-  trees. Debris still collides with ordinary rigid bodies. Each shape has a fat
-  bounding box: its tight box grown by
-  the speculative distance and then by a margin of an eighth of its extent,
-  capped at 5 cm. A proxy is only re-inserted when its tight box escapes the
+  rigid shapes and debris. Debris queries only the static and kinematic
+  trees, ordinary rigid shapes skip the debris tree, and static shapes query
+  both rigid trees, so debris collides with the world alone. Each shape has a fat
+  bounding box: its tight box grown by the speculative distance and swept
+  along the distance the body is expected to travel in the coming step, its
+  velocity with the step's gravity times the step, then grown by a margin of
+  an eighth of its extent, capped at 5 cm, and stretched three more steps of
+  travel ahead, so a fast body re-inserts its proxy once every few steps and
+  not every step. A proxy is only re-inserted when its tight box escapes the
   fat one, and only moved proxies query for pairs. Static proxies query only
   the rigid trees, so static pairs never exist. Shapes owned by the same rigid
   body are filtered before creating contacts; compound bodies never collide
@@ -192,31 +195,98 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   at a time, so a few costly pairs do not hold one thread back, and hand the
   groups to the contacts of their pair themselves; only a pair that needs a
   sibling contact that does not exist yet is finished after the parallel
-  narrowphase, in contact order. A contact is updated from its own state
-  alone and the changes are sorted by contact,
+  narrowphase, in contact order. A voxel pair whose fat boxes overlap by more
+  than 4096 cells of its finer grid, such as a large piece of a building on
+  the ground, is picked out first: when there are at most a quarter as many
+  such pairs as threads, they are scanned one at a time, in contact order,
+  with the scan of each spread over the threads; otherwise they are handed
+  out first, one to a thread, and the other pairs after them in blocks the
+  threads claim as they go, so that no thread draws a costly pair last while
+  the others wait. Of two voxel shapes, the scan walks the grid of more cells,
+  unless one has more than 65536 cells and the stretches of surface rows the
+  other has within its box are at least four times fewer: a falling tower
+  beside a building walks the building's few rows there, not its own
+  hundreds of thousands of cells. A scan of 2048 rows of cells or more is split
+  into parts of 256 rows whichever thread runs it; each part groups its points in
+  a buffer of its own, which keeps as few points as any group does, and the
+  points the parts kept are grouped again in row order, so the result does
+  not depend on whether the parts ran on one thread or many.
+  A contact is updated from its own state alone and the changes are sorted
+  by contact,
   so the result does not depend on the thread count. A manifold is reused only
   while the primary contact can be, and the siblings follow it. When two cells
   sink into each other by more than half a cell, the closed faces stop
   mattering and the pair is parted along the shallowest axis of the two
   bounding boxes instead, since each side's shell would otherwise push the other
-  way and bodies that overlap that far would never separate.
+  way and bodies that overlap that far would never separate. A rigid body sunk
+  that deep into a static one is parted the other way along that axis when the
+  shallowest way would push it on in the direction it moved, so a thin body
+  driven past the middle of a thin floor goes back up and not through. Before
+  any cell is looked at, a test of the two bounding boxes answers whether a
+  shape can sink into another at all, which makes the many poses a sweep tries
+  away from its target cheap.
+- **Solid grids.** A grid whose cells are all solid with one material knows
+  it (`VoxelCollision::solid_box_material`) until a cell of it is written,
+  and collides as its box: two such grids meet as two boxes, one manifold of
+  up to four points, and against any other grid the scan walks the cells of
+  the other grid against the box alone, the axes of a cell and the box
+  worked out once for the scan. When the pair looks ahead, two solid grids
+  still walk the cells of one against the box of the other, whose many
+  points hold a fast thin slab that turns as it strikes better than the one
+  face or edge two boxes meet at.
+- **Looking ahead.** A voxel pair whose relative travel in the coming step,
+  plus how far a corner of either body can swing by its spin, is more than
+  half its finer cell, and more than the speculative distance, would
+  otherwise sink into or pass through the other between two steps. A pair
+  that touched last step is scanned where it is. A pair of two rigid bodies
+  that did not touch is first tested with its bounding boxes swept along the
+  travel, then with its boxes on the axis that parted them last and their six
+  face axes, each less the part of the travel along it; one that stays apart
+  keeps no points. Any other is swept, as the continuous phase sweeps, trying
+  the end of the travel too,
+  to where its shapes first come within the linear slop of each other, and
+  scanned with the first shape moved there and its points moved back as
+  speculative points, half the distance moved, their separation grown by the
+  part of it along their normal. When the travel left closes along a normal
+  the pair had or the scan found by at least half a cell, the pair is scanned
+  once more, keeping points that far beyond the speculative distance, up to
+  six cells; the cells of the other shape are then looked up along the path
+  of each cell, so the scan costs in proportion to the travel and not its
+  cube. Manifolds whose nearest point the travel and the swing cannot close
+  are dropped, so a body sliding past another keeps only what lies ahead of
+  it, and a kept manifold keeps all its points, so the far side of a slab
+  that strikes at an edge and turns stays held. The solver lets the
+  speculative points stop the approach exactly, so two thin slabs thrown at
+  each other meet instead of passing through. A rigid body that has yet to
+  reach a static one is left to the continuous phase.
 - **Voxel queries.** A ray walks the cells of a voxel shape and hits the first
   solid cell it enters. A swept box is tested against the cells its bounds
   overlap and a contact is kept only when it leaves through an open face. An
   overlap test returns the points of each group. Continuous collision sweeps a
-  voxel shape that travelled fast by trying it at steps of half a cell along
-  its travel and stopping it before the first pose that sinks a quarter of a
-  cell into a static shape; a shape that already sinks in at the start is not
-  stopped.
-- **Debris** is a flag of a rigid body. A debris shape pairs with static and
-  kinematic shapes and with rigid shapes that are not debris, so no pair of two
-  debris bodies exists, and a debris bullet's sweep skips other debris. The scene flags a body that
+  voxel shape that travelled fast by trying it at steps that move no point of
+  it more than half a cell, along its travel and its turn, and stopping it
+  before the first pose that sinks a quarter of a cell into a static shape; a
+  shape that already sinks in at the start, as one that struck and turned
+  can, is stopped where it would sink in deeper by the same margin, so that
+  it cannot go on through.
+- **Debris** is a flag of a rigid body. A debris shape pairs
+  with static and kinematic shapes only, never with another rigid body, and a
+  bullet's sweep skips debris. The scene flags a body that
   destruction made as debris when its grid is at most 7 cells along every axis
   and holds at most 50 solid cells, and refreshes the flag each time it rebuilds
-  the colliders; a body a game created is never debris.
+  the colliders; a body a game created is never debris. An impact of a debris
+  body causes no damage, to the debris or to what it strikes, so the rubble
+  of a blast does not stress the building it rains on. A hole does not carve
+  a piece destruction made that is no larger than debris, and a pass turns
+  only the 64 strongest impacts, by impulse, into damage. A grid of four
+  million cells or more, such as a whole building, finds what came loose
+  around the failed cells alone and never searches the whole grid: the
+  groups that reach out of the boxes around the damage are taken to stay
+  joined.
 - **Narrowphase is skipped** for a pair whose relative pose has moved less
   than ten times the linear slop and rotated less than ten degrees since the
-  manifold was built, with a conservative arc bound on the rotation. The cached
+  manifold was built, with a conservative arc bound on the rotation, and whose
+  travel does not need looking ahead along the normals it had. The cached
   manifold is reused with only its separations recomputed, which both saves the
   SAT and stops per-frame manifold noise from re-exciting a settled stack.
 - **Constraint graph.** The graph is persistent, as in box3d. A contact takes
@@ -253,8 +323,10 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   same results.
 - **Threads.** Above 512 contacts, preparing constraints, packing bundles and
   the solver stages run on a spinning pool of `worker_threads` threads (zero
-  picks the available parallelism, at most eight; one or fewer runs everything
-  on the calling thread). The
+  picks the available parallelism, read once per process, at most eight; one
+  or fewer runs everything on the calling thread). A step with fewer than 256
+  awake bodies runs every phase on the calling thread, since waking the
+  workers costs more than its work. The
   solver's whole substep loop is one job: the calling thread steps through the
   stages and the others claim blocks of bundles within each, so a colour costs
   one atomic per block and no wake-up. For SIMD solves on the worker pool with
@@ -268,12 +340,19 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   the global colour stages. The broadphase bounds check, pair
   queries, pruning, the narrowphase, contact events and result storing run in
   parallel over blocks and are merged in block order.
-- **Continuous collision.** After the solve, a body that moved more than half
-  its smallest half extent in the step is swept from where it started to where
-  it ended against every static shape along the way, with the conservative
-  advancement used by `shape_cast`. If it would have passed through one, it is
-  put back at the time of impact, and the speculative contact takes over on
-  the next step. An ordinary body is swept against static shapes only. A
+- **Continuous collision.** After the solve, a body any point of which moved
+  more than half its smallest half extent in the step, by its travel or its
+  turn, is swept from where it started to where it ended against every static
+  shape along the way. A voxel shape is tried at poses along both its travel
+  and its turn, slerped along the shorter arc, at steps that move no point of
+  it more than half a cell, so a fast spinning slab or rod cannot cut through
+  a thin wall or floor between two steps; a plain box is cast along its
+  travel. If it would have passed through one, it is put back along its
+  travel and its turn to the time of impact, and the speculative contact takes
+  over on the next step. A voxel shape whose path, its turn included, holds no
+  solid cell of a voxel target is passed without trying a pose, so a sweep
+  through the empty rooms of a building costs a box test. An ordinary body is
+  swept against static shapes only. A
   body marked as a bullet is swept after all the others against dynamic bodies
   as well, using its motion relative to the other body from that body's pose at
   the start of the step, so a fast shot cannot pass through a thin moving
@@ -291,7 +370,10 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   friction constraints on a box face are over-constrained and fight each other,
   which is what keeps a stack rocking. Restitution is a separate pass after the
   substeps, applied only where the pre-solve approach speed exceeded the
-  threshold and the point actually pushed.
+  threshold and the point actually pushed. A contact between two dynamic
+  bodies sees the lighter at most four times lighter than the other: a crumb
+  under a falling wall, many times lighter, cannot push back within the
+  solver's iterations and the wall would crush through it.
 - **Islands** are persistent, as in box3d. Every simulated rigid body starts in
   an island of its own. A contact that starts touching merges the islands of
   its two bodies, the smaller into the larger; a static or kinematic body has
@@ -558,5 +640,15 @@ from the first shape to the second.
 ## Verifying
 
 `cargo test --workspace` at the repository root runs the crates' own tests.
+
+`cargo run --release -p voxel_physics --example bench -- --threads N
+--repeats R --scene NAME` steps scenes of voxel bodies like a demolished
+building's (`pile`, `debris_burst`, `wall_crash`, `collapse`, `hulks`,
+`spinners`, `towers`) and prints, for each, the time of the steps, the mean
+time of each phase, how many thrown slabs sank into or passed through each
+other and how many bodies cut into or went through a static wall or the floor,
+and a checksum of the
+final poses, which is the same at every thread count. `--threads 0` picks
+the thread count as a game does.
 
 See also: [Architecture](architecture.md), [Rendering](rendering.md).

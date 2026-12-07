@@ -48,7 +48,8 @@ impl world::World {
         }
         let contacts = shared::Slice::new(&mut self.contacts.contacts);
         let ids = &self.touching_ids;
-        let blocks = blocks::map(self.task_pool.as_ref(), ids.len(), GRAIN, |range| {
+        let pool = world::step_pool(&self.task_pool, self.awake_bodies.len());
+        let blocks = blocks::map(pool, ids.len(), GRAIN, |range| {
             gather_block(&contacts, ids, range)
         });
         self.contact_events.clear();

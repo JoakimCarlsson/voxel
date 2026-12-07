@@ -7,7 +7,7 @@ use voxel_grid::{Color, VOXEL_SIZE_METERS};
 use voxel_math::{Transform, Vec3, select_max, select_min};
 use voxel_slot::Handle;
 
-use super::{Bodies, Body, Host, Kind};
+use super::{Bodies, Body, Host, Kind, colliders};
 use crate::runtime::Failure;
 
 /// Physics steps after creation during which a body is treated as settling.
@@ -15,6 +15,12 @@ const SETTLE_STEPS: u64 = 8;
 
 /// The most voxels a pass breaks off.
 const BREAK_LIMIT: usize = 4096;
+
+/// The most impacts a pass turns into damage: the strongest, by impulse. The
+/// rubble of a blast strikes the ground and the building thousands of times
+/// in a step, and the stress of each costs the cells it reaches, while the
+/// strongest few break all that the rest would.
+const IMPACT_LIMIT: usize = 64;
 
 /// Radians a second a light piece is set spinning at when it comes loose,
 /// about an axis of its own, so that what breaks does not move as one.
@@ -456,10 +462,49 @@ impl Bodies {
         }
         placed
     }
+}
 
+/// Returns the middle and the half extent of the world box of a body's grid,
+/// `size` in metres from `transform`'s origin along its axes.
+fn world_box(transform: &Transform, size: Vec3) -> (Vec3, Vec3) {
+    let center = transform.transform_point(size * 0.5);
+    let half = size * 0.5;
+    let basis = &transform.basis;
+    let extent = Vec3::new(
+        half.x * basis.x.x.abs() + half.y * basis.y.x.abs() + half.z * basis.z.x.abs(),
+        half.x * basis.x.y.abs() + half.y * basis.y.y.abs() + half.z * basis.z.y.abs(),
+        half.x * basis.x.z.abs() + half.y * basis.y.z.abs() + half.z * basis.z.z.abs(),
+    );
+    (center, extent)
+}
+
+/// Tells whether the world box of a body's grid overlaps the world box
+/// `low..high`.
+fn overlaps_world(transform: &Transform, size: Vec3, (low, high): (Vec3, Vec3)) -> bool {
+    let (center, extent) = world_box(transform, size);
+    center.x + extent.x >= low.x
+        && center.x - extent.x <= high.x
+        && center.y + extent.y >= low.y
+        && center.y - extent.y <= high.y
+        && center.z + extent.z >= low.z
+        && center.z - extent.z <= high.z
+}
+
+/// Tells whether a body is a crumb destruction made, no more than debris
+/// size along any axis, `size` its grid in metres. A hole does not carve a
+/// crumb: a blast already flings it, and carving the
+/// hundreds of crumbs around a blast costs a fracture each.
+fn body_is_crumb(body: Option<&Body>, size: Vec3) -> bool {
+    let most = colliders::DEBRIS_MAX_EXTENT as f32 * VOXEL_SIZE_METERS + 1.0e-3;
+    body.is_some_and(|body| body.fragment) && size.x <= most && size.y <= most && size.z <= most
+}
+
+impl Bodies {
     /// Carves every hole out of each body it reaches: one whose grid, grown
-    /// by the reach of the hole, holds its middle. Bodies are tried in index
-    /// order, and a body made a step ago is carved like any other.
+    /// by the reach of the hole, holds its middle, other than a crumb. Bodies
+    /// are tried in index order, each with the holes near it along x, in the
+    /// order they were made, and a body made a step ago is carved like any
+    /// other.
     fn carve<H: Host>(
         &mut self,
         host: &mut H,
@@ -470,11 +515,52 @@ impl Bodies {
         if holes.is_empty() {
             return Ok(());
         }
-        let within = self.placed(host, false);
-        for hole in holes {
-            self.outcome.stats.impacts += 1;
-            let reach = select_max(hole.soft_radius, 0.0) * HOLE_BULGE + VOXEL_SIZE_METERS;
-            for &(handle, transform, size) in &within {
+        let reach_of =
+            |hole: &Hole| select_max(hole.soft_radius, 0.0) * HOLE_BULGE + VOXEL_SIZE_METERS;
+        let (low, high) = holes.iter().fold(
+            (
+                Vec3::new(f32::MAX, f32::MAX, f32::MAX),
+                Vec3::new(f32::MIN, f32::MIN, f32::MIN),
+            ),
+            |(low, high), hole| {
+                let reach = Vec3::new(1.0, 1.0, 1.0) * reach_of(hole);
+                (low.min(hole.point - reach), high.max(hole.point + reach))
+            },
+        );
+        let within: Vec<(Handle, Transform, Vec3)> = self
+            .placed(host, false)
+            .into_iter()
+            .filter(|&(handle, transform, size)| {
+                !body_is_crumb(self.get(handle), size)
+                    && overlaps_world(&transform, size, (low, high))
+            })
+            .collect();
+        self.outcome.stats.impacts += u32::try_from(holes.len()).unwrap_or(u32::MAX);
+        let widest = holes.iter().map(reach_of).fold(0.0, f32::max);
+        let mut by_x: Vec<u32> = (0..u32::try_from(holes.len()).unwrap_or(u32::MAX)).collect();
+        by_x.sort_by(|&a, &b| {
+            holes[a as usize]
+                .point
+                .x
+                .total_cmp(&holes[b as usize].point.x)
+        });
+        let mut near: Vec<u32> = Vec::new();
+        for &(handle, transform, size) in &within {
+            let (center, extent) = world_box(&transform, size);
+            let from = center.x - extent.x - widest;
+            let to = center.x + extent.x + widest;
+            let first = by_x.partition_point(|&index| holes[index as usize].point.x < from);
+            near.clear();
+            near.extend(
+                by_x[first..]
+                    .iter()
+                    .take_while(|&&index| holes[index as usize].point.x <= to)
+                    .copied(),
+            );
+            near.sort_unstable();
+            for &index in &near {
+                let hole = &holes[index as usize];
+                let reach = reach_of(hole);
                 let local = transform.basis.transposed() * (hole.point - transform.origin);
                 let inside = local.x >= -reach
                     && local.y >= -reach
@@ -558,10 +644,15 @@ impl Bodies {
             }
         }
         let mut pass: Vec<Damage> = Vec::new();
-        for impact in impacts {
-            if impact.closing_speed < settings.minimum_impact_speed {
-                continue;
-            }
+        let mut strongest: Vec<&Impact> = impacts
+            .iter()
+            .filter(|impact| impact.closing_speed >= settings.minimum_impact_speed)
+            .collect();
+        if strongest.len() > IMPACT_LIMIT {
+            strongest.sort_by(|a, b| b.impulse.total_cmp(&a.impulse));
+            strongest.truncate(IMPACT_LIMIT);
+        }
+        for impact in strongest {
             let first = owners.body_of(self, &impact.shape_a);
             let second = owners.body_of(self, &impact.shape_b);
             if !settled(self, first) || !settled(self, second) {

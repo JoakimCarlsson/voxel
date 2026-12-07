@@ -9,7 +9,7 @@ use crate::shape::Cuboid;
 use crate::world;
 use std::ops::Range;
 
-use voxel_math::{Aabb, Transform, select_max, select_min};
+use voxel_math::{Aabb, Transform, Vec3, select_max, select_min};
 
 use crate::body::WorldAccess;
 use crate::collision::{BroadPhase, ProxyId, box_aabb, world_pose};
@@ -56,9 +56,34 @@ pub(crate) fn shape_margin(shape: &Cuboid) -> f32 {
     select_min(MAX_AABB_MARGIN, AABB_MARGIN_FRACTION * 2.0 * extent)
 }
 
-/// Returns the world box of a body shape grown by the speculative distance.
-fn tight_bounds(body: &Transform, shape: &Cuboid, speculative: f32) -> Aabb {
-    box_aabb(&world_pose(body, shape)).grow(speculative)
+/// Returns the world box of a body shape grown by the speculative distance
+/// and swept along `travel`, the distance the body is expected to move in
+/// the coming step, so that pairs it will reach are found before it does.
+fn tight_bounds(body: &Transform, shape: &Cuboid, speculative: f32, travel: Vec3) -> Aabb {
+    let bounds = box_aabb(&world_pose(body, shape)).grow(speculative);
+    bounds.merge(&Aabb::new(bounds.min + travel, bounds.max + travel))
+}
+
+/// Steps of travel beyond the coming one a fat box of a moving body reaches
+/// ahead, so that a fast body moves its proxy once every few steps and not
+/// every step.
+const FAT_LEAD_STEPS: f32 = 3.0;
+
+/// Returns the fat box of a tight box of a body shape: grown by the shape's
+/// margin and stretched along `travel` by [`FAT_LEAD_STEPS`] more steps, but
+/// no farther than the half diagonal of the shape, so that a fast small body
+/// does not drag a box that overlaps everything along its way.
+fn fat_bounds(tight: &Aabb, shape: &Cuboid, travel: Vec3) -> Aabb {
+    let fat = tight.grow(shape_margin(shape));
+    let lead = travel * FAT_LEAD_STEPS;
+    let most = shape.half_extents.length();
+    let length = lead.length();
+    let lead = if length > most {
+        lead * (most / length)
+    } else {
+        lead
+    };
+    fat.merge(&Aabb::new(fat.min + lead, fat.max + lead))
 }
 
 /// Destroys all proxies of an entry and resets its generation.
@@ -80,7 +105,9 @@ fn ensure_entry(entries: &mut Vec<BodyProxies>, index: usize) {
 impl world::World {
     /// Rebuilds the proxies of a rigid body when its shapes changed, dropping
     /// its contacts first. A body that cannot collide or is not simulated
-    /// keeps no proxies.
+    /// keeps no proxies. A new proxy's fat box is not stretched ahead: a
+    /// burst of new fast bodies would otherwise all overlap each other's
+    /// leads in the step they are made.
     pub(crate) fn sync_rigid_proxies(&mut self, handle: RigidHandle) {
         let index = handle.index as usize;
         ensure_entry(&mut self.rigid_proxies, index);
@@ -98,9 +125,10 @@ impl world::World {
             return;
         }
         let speculative = self.speculative_distance();
+        let travel = self.step_travel(body);
         for (shape_index, shape) in body.boxes().iter().enumerate() {
-            let tight = tight_bounds(body.transform(), shape, speculative);
-            let fat = tight.grow(shape_margin(shape));
+            let tight = tight_bounds(body.transform(), shape, speculative, travel);
+            let fat = fat_bounds(&tight, shape, Vec3::ZERO);
             let reference = shape::Ref {
                 rigid: handle,
                 fixed: StaticHandle::default(),
@@ -132,7 +160,7 @@ impl world::World {
         }
         let speculative = self.speculative_distance();
         for (shape_index, shape) in body.boxes().iter().enumerate() {
-            let fat = tight_bounds(body.transform(), shape, speculative);
+            let fat = tight_bounds(body.transform(), shape, speculative, Vec3::ZERO);
             let reference = shape::Ref {
                 rigid: RigidHandle::default(),
                 fixed: handle,
@@ -190,7 +218,7 @@ impl world::World {
         let body = self.static_bodies.at(handle);
         let entry = &self.static_proxies[handle.index as usize];
         for (shape, &proxy) in body.boxes().iter().zip(&entry.proxies) {
-            let tight = tight_bounds(body.transform(), shape, speculative);
+            let tight = tight_bounds(body.transform(), shape, speculative, Vec3::ZERO);
             if !self.broad_phase.fat_aabb(proxy).contains(&tight) {
                 self.broad_phase
                     .move_proxy(proxy, &tight.grow(shape_margin(shape)));
@@ -281,12 +309,13 @@ impl world::World {
             }
             let body = self.rigid_bodies.at(self.bodies[slot].handle);
             let entry = &self.rigid_proxies[slot];
+            let travel = self.step_travel(body);
             for (shape, &proxy) in body.boxes().iter().zip(&entry.proxies) {
-                let tight = tight_bounds(body.transform(), shape, speculative);
+                let tight = tight_bounds(body.transform(), shape, speculative, travel);
                 if !self.broad_phase.fat_aabb(proxy).contains(&tight) {
                     moves.push(ProxyMove {
                         proxy,
-                        fat: tight.grow(shape_margin(shape)),
+                        fat: fat_bounds(&tight, shape, travel),
                     });
                 }
             }
@@ -304,7 +333,7 @@ impl world::World {
             return;
         }
         let speculative = self.speculative_distance();
-        let blocks = blocks::map(self.task_pool.as_ref(), count, REFRESH_GRAIN, |range| {
+        let blocks = blocks::map(self.pool(), count, REFRESH_GRAIN, |range| {
             self.collect_proxy_moves(range, speculative)
         });
         for block in blocks {

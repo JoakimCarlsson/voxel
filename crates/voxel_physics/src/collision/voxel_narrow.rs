@@ -8,15 +8,18 @@
 //! a body does not catch on the seams between cells of a flat surface.
 
 use crate::material::Material;
+use crate::parallel::blocks;
 use crate::voxels::{OPEN_FACES, SOLID, VoxelCollision};
-use voxel_math::{Basis, Vec3, ceil_to_i32, floor_to_i32};
+use std::ops::Range;
+use std::sync::{Mutex, PoisonError};
+use voxel_math::{Aabb, Basis, Vec3, ceil_to_i32, floor_to_i32};
+use voxel_tasks::Pool;
 
 use crate::collision::narrow_phase::{
     Candidate, SeparationCache, perpendicular, reduce_candidates, warm_start,
 };
 use crate::collision::{
-    BoxPose, Manifold, Tolerances, box_aabb, box_separation, boxes_parted_beyond, collide_boxes,
-    manifold,
+    BoxPose, Manifold, Tolerances, box_aabb, boxes_parted_beyond, collide_boxes, manifold,
 };
 
 /// Most manifolds, each with its own normal, that one pair of shapes keeps.
@@ -307,37 +310,29 @@ fn cell_range(
     (first[0] <= last[0] && first[1] <= last[1] && first[2] <= last[2]).then_some((first, last))
 }
 
-/// Tests one cell of a grid against a box, given in the frame of the grid,
-/// and appends the contact points through open faces to `found`. Returns the
-/// materials of the two when the cell sank deep into the box.
-fn collide_cell_box(
-    first: &VoxelCollision,
-    cell: [i32; 3],
-    flags: u8,
-    (local, material): (&BoxPose, &Material),
-    tolerances: &Tolerances,
-    found: &mut Scratch,
-) -> Option<(Material, Material)> {
-    let size = first.size();
-    let half = size * 0.5;
-    let cube = BoxPose {
-        half_extents: Vec3::new(half, half, half),
-        center: first.cell_center(cell[0], cell[1], cell[2]),
-        basis: Basis::IDENTITY,
+/// Tells whether any solid cell of a grid posed by `pose` lies within a world
+/// box. A sweep through the empty rooms of a building tries no pose of the
+/// moving shape when its whole path is clear.
+pub(crate) fn solid_within(voxels: &VoxelCollision, pose: &BoxPose, bounds: &Aabb) -> bool {
+    let to_grid = pose.basis.transposed();
+    let center = to_grid * ((bounds.min + bounds.max) * 0.5 - pose.center);
+    let half = (bounds.max - bounds.min) * 0.5;
+    let radius = Vec3::new(
+        half.x * to_grid.x.x.abs() + half.y * to_grid.y.x.abs() + half.z * to_grid.z.x.abs(),
+        half.x * to_grid.x.y.abs() + half.y * to_grid.y.y.abs() + half.z * to_grid.z.y.abs(),
+        half.x * to_grid.x.z.abs() + half.y * to_grid.y.z.abs() + half.z * to_grid.z.z.abs(),
+    );
+    let Some((low, high)) = cell_range(voxels, center, radius, 0.0) else {
+        return false;
     };
-    let cell_a = cell_index(first.dims(), cell[0], cell[1], cell[2]);
-    let material_a = first.material_at(cell[0], cell[1], cell[2]);
-    let mut result = Manifold::default();
-    collide_boxes(&cube, local, tolerances, &mut result);
-    push_points(
-        &result,
-        size,
-        flags,
-        None,
-        feature_hash(cell_a, 0, 0),
-        (material_a, material),
-        found,
-    )
+    (low[2]..=high[2]).any(|z| {
+        (low[1]..=high[1]).any(|y| {
+            let row = voxels.row_flags(y, z);
+            voxels
+                .surface_range(y, z, low[0], high[0])
+                .any(|x| row[x as usize] & SOLID != 0)
+        })
+    })
 }
 
 /// The unit axes of the frame of the first grid.
@@ -427,20 +422,44 @@ struct CellPair<'a> {
     /// The second grid.
     second: &'a VoxelCollision,
     /// Pose of the second grid in the frame of the first.
-    local: &'a BoxPose,
+    local: BoxPose,
     /// Turns a direction of the first grid into the frame of the second.
     to_b: Basis,
-    /// Half the extent of a cell of the first grid along the axes of the
-    /// second.
-    radius: Vec3,
+    /// Half the extent of the box around the cells of the second grid that
+    /// a cell of the first can reach: the cell, half its sweep and the
+    /// speculative distance, along the axes of the second grid.
+    range_extent: Vec3,
+    /// Half the sweep of the first grid in the frame of the second, the
+    /// middle of the path of a cell.
+    half_sweep_b: Vec3,
+    /// Half the extent of the second grid.
+    half_b_extents: Vec3,
+    /// One over the cell edge of the second grid.
+    inverse_b: f32,
+    /// Centre of the first cell of the second grid in the frame of the
+    /// first.
+    origin_b: Vec3,
+    /// Step between neighbouring cells of the second grid along its x, y and
+    /// z axes, in the frame of the first.
+    steps_b: [Vec3; 3],
+    /// Centre of the first cell of the first grid.
+    origin_a: Vec3,
+    /// The cell edge of the first grid.
+    size_a: f32,
     /// Half the edge of a cell of the first grid.
     half_a: f32,
     /// The shorter of the two cell edges.
     size: f32,
     /// Separation up to which a point is kept.
     speculative: f32,
-    /// Squared distance of two cell centres beyond which the cells are apart.
-    reach_squared: f32,
+    /// Distance of a cell centre of the second grid from the path of a cell
+    /// centre of the first beyond which the cells are apart.
+    reach: f32,
+    /// How far the first grid moves relative to the second, in the frame of
+    /// the first; its cells are tested against the cells near their path.
+    sweep: Vec3,
+    /// One over the squared length of the sweep, or zero for none.
+    sweep_inverse: f32,
     /// Separating axes of two cells and their reach along each.
     cache: SeparationCache,
     /// For each separating axis, the axis of the first grid two cells meet
@@ -464,12 +483,14 @@ struct OpenContact {
 
 impl<'a> CellPair<'a> {
     /// Prepares the cells of two grids, the second posed by `local` in the
-    /// frame of the first.
+    /// frame of the first, which moves by `look.sweep`, in its own frame, and
+    /// keeps points `look.reach` farther apart than the speculative distance.
     fn new(
         first: &'a VoxelCollision,
         second: &'a VoxelCollision,
-        local: &'a BoxPose,
+        local: &BoxPose,
         tolerances: &Tolerances,
+        look: &Lookahead,
     ) -> Self {
         let half_a = first.size() * 0.5;
         let half_b = second.size() * 0.5;
@@ -505,21 +526,47 @@ impl<'a> CellPair<'a> {
                 + cube_b.half_extents.z * axis.dot(cube_b.basis.z).abs()
         });
         let to_b = local.basis.transposed();
-        let reach = (half_a + half_b) * SQRT_3 + tolerances.speculative_distance;
+        let around = if look.sweep == Vec3::ZERO {
+            look.reach
+        } else {
+            0.0
+        };
+        let reach = (half_a + half_b) * SQRT_3 + tolerances.speculative_distance + around;
+        let sweep_squared = look.sweep.dot(look.sweep);
+        let half_sweep_b = to_b * look.sweep * 0.5;
+        let spread = tolerances.speculative_distance + around;
+        let size_b = second.size();
         Self {
             first,
             second,
-            local,
+            local: *local,
             to_b,
-            radius: Vec3::new(
-                half_a * (to_b.x.x.abs() + to_b.y.x.abs() + to_b.z.x.abs()),
-                half_a * (to_b.x.y.abs() + to_b.y.y.abs() + to_b.z.y.abs()),
-                half_a * (to_b.x.z.abs() + to_b.y.z.abs() + to_b.z.z.abs()),
-            ),
+            range_extent: Vec3::new(
+                half_a * (to_b.x.x.abs() + to_b.y.x.abs() + to_b.z.x.abs()) + spread,
+                half_a * (to_b.x.y.abs() + to_b.y.y.abs() + to_b.z.y.abs()) + spread,
+                half_a * (to_b.x.z.abs() + to_b.y.z.abs() + to_b.z.z.abs()) + spread,
+            ) + absolute(half_sweep_b),
+            half_sweep_b,
+            half_b_extents: second.half_extents(),
+            inverse_b: 1.0 / size_b,
+            origin_b: local.center + local.basis * second.cell_center(0, 0, 0),
+            steps_b: [
+                local.basis.x * size_b,
+                local.basis.y * size_b,
+                local.basis.z * size_b,
+            ],
+            origin_a: first.cell_center(0, 0, 0),
+            size_a: first.size(),
             half_a,
-            size: first.size().min(second.size()),
-            speculative: tolerances.speculative_distance,
-            reach_squared: reach * reach,
+            size: first.size().min(size_b),
+            speculative: tolerances.speculative_distance + look.reach,
+            reach,
+            sweep: look.sweep,
+            sweep_inverse: if sweep_squared > 0.0 {
+                1.0 / sweep_squared
+            } else {
+                0.0
+            },
             cache,
             patch,
             lateral_reach,
@@ -614,20 +661,20 @@ impl<'a> CellPair<'a> {
         (index, along, normal): (usize, bool, Vec3),
         flags_a: u8,
         flags_b: u8,
-        found: &mut Scratch,
+        cache: &mut BentCache,
     ) -> Option<Vec3> {
         let key = index as u32
             | u32::from(along) << 4
             | u32::from(flags_a & OPEN_FACES) << 5
             | u32::from(flags_b & OPEN_FACES) << 11;
-        let slot = (key.wrapping_mul(0x9E37_79B1) >> 26) as usize;
-        let entry = found.bent[slot];
-        if entry.stamp == found.stamp && entry.key == key {
+        let slot = (key.wrapping_mul(0x9E37_79B1) >> (32 - BENT_NORMAL_BITS)) as usize;
+        let entry = cache.entries[slot];
+        if entry.stamp == cache.stamp && entry.key == key {
             return entry.normal;
         }
         let bent = open_normal(normal, flags_a, Some((&self.local.basis, flags_b)));
-        found.bent[slot] = BentNormal {
-            stamp: found.stamp,
+        cache.entries[slot] = BentNormal {
+            stamp: cache.stamp,
             key,
             normal: bent,
         };
@@ -644,22 +691,48 @@ impl<'a> CellPair<'a> {
         flags: u8,
         found: &mut Scratch,
     ) -> Option<(Material, Material)> {
-        let (first, other, local) = (self.first, self.second, self.local);
-        let center_a = first.cell_center(cell[0], cell[1], cell[2]);
-        let center_b = self.to_b * (center_a - local.center);
-        let (low, high) = cell_range(other, center_b, self.radius, self.speculative)?;
+        let (first, other) = (self.first, self.second);
+        let center_a =
+            self.origin_a + Vec3::new(cell[0] as f32, cell[1] as f32, cell[2] as f32) * self.size_a;
+        let center_b = self.to_b * (center_a - self.local.center) + self.half_sweep_b;
+        let dims = other.dims();
+        let lowest = (center_b - self.range_extent + self.half_b_extents) * self.inverse_b;
+        let highest = (center_b + self.range_extent + self.half_b_extents) * self.inverse_b;
+        let low = [
+            floor_to_i32(lowest.x).max(0),
+            floor_to_i32(lowest.y).max(0),
+            floor_to_i32(lowest.z).max(0),
+        ];
+        let high = [
+            floor_to_i32(highest.x).min(dims[0] as i32 - 1),
+            floor_to_i32(highest.y).min(dims[1] as i32 - 1),
+            floor_to_i32(highest.z).min(dims[2] as i32 - 1),
+        ];
+        if low[0] > high[0] || low[1] > high[1] || low[2] > high[2] {
+            return None;
+        }
         let cell_a = cell_index(first.dims(), cell[0], cell[1], cell[2]);
         let material_a = first.material_at(cell[0], cell[1], cell[2]);
+        let reach_squared = self.reach * self.reach;
         for z in low[2]..=high[2] {
+            let layer = self.origin_b + self.steps_b[2] * z as f32;
             for y in low[1]..=high[1] {
+                let row = layer + self.steps_b[1] * y as f32;
+                let row_flags = other.row_flags(y, z);
                 for x in other.surface_range(y, z, low[0], high[0]) {
-                    let flags_b = other.flags_at(x, y, z);
+                    let flags_b = row_flags[x as usize];
                     if flags_b & SOLID == 0 || flags_b & OPEN_FACES == 0 {
                         continue;
                     }
-                    let center = local.center + local.basis * other.cell_center(x, y, z);
+                    let center = row + self.steps_b[0] * x as f32;
                     let apart = center - center_a;
-                    if apart.dot(apart) > self.reach_squared {
+                    let off_path = if self.sweep_inverse > 0.0 {
+                        let along = (apart.dot(self.sweep) * self.sweep_inverse).clamp(0.0, 1.0);
+                        apart - self.sweep * along
+                    } else {
+                        apart
+                    };
+                    if off_path.dot(off_path) > reach_squared {
                         continue;
                     }
                     let Some((index, separation)) = self.cache.best_within(apart, self.speculative)
@@ -673,13 +746,13 @@ impl<'a> CellPair<'a> {
                     let (axis, along) = self.cache.oriented(index, apart);
                     let hash = feature_hash(cell_a, cell_index(other.dims(), x, y, z), 0);
                     let Some(normal) =
-                        self.bent_normal((index, along, axis), flags, flags_b, found)
+                        self.bent_normal((index, along, axis), flags, flags_b, &mut found.bent)
                     else {
                         if let Some(open) =
                             self.open_axis_contact((center_a, center), separation, flags, flags_b)
                             && open.separation <= self.speculative
                         {
-                            found.push(FoundPoint {
+                            found.add_point(FoundPoint {
                                 candidate: Candidate {
                                     point: open.point,
                                     separation: open.separation,
@@ -700,20 +773,14 @@ impl<'a> CellPair<'a> {
                         });
                     match corners {
                         Some(corners) => {
-                            for (corner, point) in corners.into_iter().enumerate() {
-                                found.push(FoundPoint {
-                                    candidate: Candidate {
-                                        point,
-                                        separation,
-                                        feature_id: hash
-                                            ^ (corner as u32 + 1).wrapping_mul(0x9E37_79B1),
-                                    },
-                                    normal,
-                                    materials,
-                                });
-                            }
+                            let corners = std::array::from_fn(|corner| Candidate {
+                                point: corners[corner],
+                                separation,
+                                feature_id: hash ^ (corner as u32 + 1).wrapping_mul(0x9E37_79B1),
+                            });
+                            found.add_patch(&corners, normal, materials);
                         }
-                        None => found.push(FoundPoint {
+                        None => found.add_point(FoundPoint {
                             candidate: Candidate {
                                 point,
                                 separation: separation * normal.dot(axis),
@@ -753,7 +820,7 @@ fn push_points<'a>(
     let normal = open_normal(result.normal, flags_a, second)?;
     let scale = normal.dot(result.normal);
     for point in &result.points[..result.point_count as usize] {
-        found.push(FoundPoint {
+        found.add_point(FoundPoint {
             candidate: Candidate {
                 point: point.point,
                 separation: point.separation * scale,
@@ -770,10 +837,13 @@ fn push_points<'a>(
 /// cells sank deep into each other. Contacts through the open faces cannot say
 /// which way to part bodies that overlap that far, since each side's cells
 /// push the other way, so the bounding boxes are parted along their shallowest
-/// axis.
+/// axis. When that would push the first shape on along `heading`, its motion
+/// relative to the second over the step, the way it sank in, they are parted
+/// the other way along that axis instead, back the way it came: a thin body
+/// driven past the middle of a thin floor goes back up, not through.
 fn push_sunk_points(
     first: &VoxelCollision,
-    local: &BoxPose,
+    (local, heading): (&BoxPose, Vec3),
     tolerances: &Tolerances,
     materials: &(Material, Material),
     found: &mut Scratch,
@@ -785,17 +855,95 @@ fn push_sunk_points(
     };
     let mut result = Manifold::default();
     collide_boxes(&bounds, local, tolerances, &mut result);
+    let mut normal = result.normal;
+    let mut shift = 0.0;
+    let moved = heading.length();
+    if moved > tolerances.linear_slop && normal.dot(heading) < -SUNK_REVERSAL_DOT * moved {
+        let radius = |pose: &BoxPose| {
+            pose.half_extents.x * normal.dot(pose.basis.x).abs()
+                + pose.half_extents.y * normal.dot(pose.basis.y).abs()
+                + pose.half_extents.z * normal.dot(pose.basis.z).abs()
+        };
+        let reach = radius(&bounds) + radius(local);
+        let flipped = -local.center.dot(normal) - reach;
+        let current = local.center.dot(normal) - reach;
+        shift = flipped - current;
+        normal = -normal;
+    }
     for point in &result.points[..result.point_count as usize] {
-        found.push(FoundPoint {
+        found.add_point(FoundPoint {
             candidate: Candidate {
                 point: point.point,
-                separation: point.separation,
+                separation: point.separation + shift,
                 feature_id: point.feature_id,
             },
-            normal: result.normal,
+            normal,
             materials: (&materials.0, &materials.1),
         });
     }
+}
+
+/// Least share of its motion that a sunk shape would be pushed on along for
+/// it to be pushed back the way it came instead.
+const SUNK_REVERSAL_DOT: f32 = 0.5;
+
+/// Returns a collider with a voxel shape whose cells are all solid with one
+/// material as the plain box it is.
+fn solid_box(collider: Collider<'_>) -> Collider<'_> {
+    match collider {
+        Collider::Voxels(pose, voxels) => match voxels.solid_box_material() {
+            Some(material) => Collider::Box(pose, material),
+            None => collider,
+        },
+        Collider::Box(_, _) => collider,
+    }
+}
+
+/// Collides two voxel shapes that are each their box, `a` and `b` with their
+/// materials, as two boxes: one manifold, its normal from `a` to `b`, keeping
+/// points `look.reach` farther apart than the speculative distance. Boxes
+/// that sank more than half a cell, of size `cell`, into each other against
+/// `look.heading` are parted back the way the first came, as
+/// [`push_sunk_points`] parts sunk voxel shapes.
+fn collide_solid_boxes(
+    (pose_a, material_a): (&BoxPose, &Material),
+    (pose_b, material_b): (&BoxPose, &Material),
+    (tolerances, look): (&Tolerances, &Lookahead),
+    cell: f32,
+    previous: &[Manifold],
+) -> Clusters {
+    let kept = Tolerances {
+        speculative_distance: tolerances.speculative_distance + look.reach + look.sweep.length(),
+        ..*tolerances
+    };
+    let mut result = Clusters::default();
+    let manifold = &mut result.manifolds[0];
+    if let Some(old) = previous.first() {
+        *manifold = *old;
+    }
+    collide_boxes(pose_a, pose_b, &kept, manifold);
+    if manifold.point_count == 0 {
+        return Clusters::default();
+    }
+    let deepest = manifold.points[..manifold.point_count as usize]
+        .iter()
+        .map(|point| point.separation)
+        .fold(f32::MAX, f32::min);
+    let moved = look.heading.length();
+    if deepest < -DEEP_OVERLAP_FRACTION * cell
+        && moved > tolerances.linear_slop
+        && manifold.normal.dot(look.heading) < -SUNK_REVERSAL_DOT * moved
+    {
+        let shift = -2.0 * (pose_b.center - pose_a.center).dot(manifold.normal);
+        for point in &mut manifold.points[..manifold.point_count as usize] {
+            point.separation += shift;
+        }
+        manifold.normal = -manifold.normal;
+        manifold.separating_axis = manifold.normal;
+    }
+    result.materials[0] = (*material_a, *material_b);
+    result.count = 1;
+    result
 }
 
 /// A contact normal bent along the open faces of two cells, kept while one
@@ -812,7 +960,33 @@ struct BentNormal {
 }
 
 /// Number of bent normals kept while a pair of shapes is scanned.
-const BENT_NORMALS: usize = 64;
+const BENT_NORMALS: usize = 1 << BENT_NORMAL_BITS;
+
+/// Bits of the hash that pick the slot of a bent normal.
+const BENT_NORMAL_BITS: u32 = 8;
+
+/// The bent normals of the pair of shapes being scanned, by a hash of their
+/// key; a memo of [`CellPair::bent_normal`].
+#[derive(Debug, Default)]
+struct BentCache {
+    /// The entries.
+    entries: Vec<BentNormal>,
+    /// Number of the current pair, which marks its entries. Never zero while
+    /// a pair is scanned.
+    stamp: u32,
+}
+
+impl BentCache {
+    /// Forgets the entries of the previous pair.
+    fn reset(&mut self) {
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 || self.entries.len() != BENT_NORMALS {
+            self.entries.clear();
+            self.entries.resize(BENT_NORMALS, BentNormal::default());
+            self.stamp = 1;
+        }
+    }
+}
 
 /// Reusable contact buffers for a block of voxel shape pairs.
 #[derive(Debug, Default)]
@@ -825,11 +999,10 @@ pub(crate) struct Scratch {
     speculative_distance: f32,
     /// Indices of the current clusters ordered by depth.
     order: Vec<usize>,
-    /// Bent normals of the current pair, by a hash of their key.
-    bent: Vec<BentNormal>,
-    /// Number of the current pair, which marks its bent normals. Never zero
-    /// while a pair is scanned.
-    stamp: u32,
+    /// Bent normals of the current pair.
+    bent: BentCache,
+    /// The parts of a split scan, reused from scan to scan.
+    parts: Vec<Mutex<Part>>,
 }
 
 impl Scratch {
@@ -838,69 +1011,115 @@ impl Scratch {
         self.count = 0;
         self.speculative_distance = speculative_distance;
         self.order.clear();
-        self.stamp = self.stamp.wrapping_add(1);
-        if self.stamp == 0 || self.bent.len() != BENT_NORMALS {
-            self.bent.clear();
-            self.bent.resize(BENT_NORMALS, BentNormal::default());
-            self.stamp = 1;
-        }
+        self.bent.reset();
     }
 
     /// Groups a point by normal. A group that outgrows its buffer keeps only
     /// its outermost points from then on.
-    fn push(&mut self, point: FoundPoint<'_>) {
+    fn add_point(&mut self, point: FoundPoint<'_>) {
+        let index = self.cluster_for(point.normal, point.materials);
+        self.record(index, &point.candidate, point.normal, point.materials);
+    }
+
+    /// Hands the points another scratch kept to this one, group by group in
+    /// the order the groups were started, each with the normal and materials
+    /// of its deepest point.
+    fn absorb(&mut self, other: &mut Scratch) {
+        for index in 0..other.count {
+            let cluster = &mut other.clusters[index];
+            if let Some(extremes) = &cluster.extremes {
+                extremes.collect(&mut cluster.points);
+            }
+            let materials = cluster.materials;
+            for candidate in &cluster.points {
+                self.add_point(FoundPoint {
+                    candidate: *candidate,
+                    normal: cluster.normal,
+                    materials: (&materials.0, &materials.1),
+                });
+            }
+        }
+    }
+
+    /// Groups the four corners of a patch, which share a normal and a
+    /// separation, as four points in order would be grouped: they all go to
+    /// the group the first goes to, which is looked up once.
+    fn add_patch(
+        &mut self,
+        corners: &[Candidate; 4],
+        normal: Vec3,
+        materials: (&Material, &Material),
+    ) {
+        let index = self.cluster_for(normal, materials);
+        for corner in corners {
+            self.record(index, corner, normal, materials);
+        }
+    }
+
+    /// Returns the index of the group of points whose normal is closest to
+    /// `normal`, within [`CLUSTER_DOT`], starting a new group when none is.
+    fn cluster_for(&mut self, normal: Vec3, materials: (&Material, &Material)) -> usize {
         let mut target = None;
         let mut best = CLUSTER_DOT;
         for (index, cluster) in self.clusters[..self.count].iter().enumerate() {
-            let dot = cluster.normal.dot(point.normal);
+            let dot = cluster.normal.dot(normal);
             if dot > best {
                 best = dot;
                 target = Some(index);
             }
         }
-        let index = match target {
-            Some(index) => index,
-            None => {
-                let index = self.count;
-                self.count += 1;
-                if index == self.clusters.len() {
-                    self.clusters.push(Cluster {
-                        normal: point.normal,
-                        deepest: f32::MAX,
-                        materials: (*point.materials.0, *point.materials.1),
-                        points: Vec::with_capacity(MAX_CLUSTER_CANDIDATES),
-                        extremes: None,
-                    });
-                }
-                let cluster = &mut self.clusters[index];
-                cluster.normal = point.normal;
-                cluster.deepest = f32::MAX;
-                cluster.materials = (*point.materials.0, *point.materials.1);
-                cluster.points.clear();
-                cluster.extremes = None;
-                index
-            }
-        };
+        if let Some(index) = target {
+            return index;
+        }
+        let index = self.count;
+        self.count += 1;
+        if index == self.clusters.len() {
+            self.clusters.push(Cluster {
+                normal,
+                deepest: f32::MAX,
+                materials: (*materials.0, *materials.1),
+                points: Vec::with_capacity(MAX_CLUSTER_CANDIDATES),
+                extremes: None,
+            });
+        }
         let cluster = &mut self.clusters[index];
-        if point.candidate.separation < cluster.deepest {
-            cluster.deepest = point.candidate.separation;
-            cluster.normal = point.normal;
-            cluster.materials = (*point.materials.0, *point.materials.1);
+        cluster.normal = normal;
+        cluster.deepest = f32::MAX;
+        cluster.materials = (*materials.0, *materials.1);
+        cluster.points.clear();
+        cluster.extremes = None;
+        index
+    }
+
+    /// Adds a point to a group, which takes its normal and materials when it
+    /// is the deepest so far.
+    fn record(
+        &mut self,
+        index: usize,
+        candidate: &Candidate,
+        normal: Vec3,
+        materials: (&Material, &Material),
+    ) {
+        let cluster = &mut self.clusters[index];
+        if candidate.separation < cluster.deepest {
+            cluster.deepest = candidate.separation;
+            cluster.normal = normal;
+            cluster.materials = (*materials.0, *materials.1);
         }
         if let Some(extremes) = &mut cluster.extremes {
-            extremes.add(&point.candidate);
+            extremes.add(candidate);
             return;
         }
         if cluster.points.len() == MAX_CLUSTER_CANDIDATES {
             let mut extremes = Extremes::new(cluster.normal);
-            for candidate in &cluster.points {
-                extremes.add(candidate);
+            for kept in &cluster.points {
+                extremes.add(kept);
             }
-            extremes.add(&point.candidate);
+            extremes.add(candidate);
             cluster.extremes = Some(extremes);
             return;
         }
-        cluster.points.push(point.candidate);
+        cluster.points.push(*candidate);
     }
 
     /// Lists at most four clusters in depth order, keeping discovery order on ties.
@@ -928,7 +1147,14 @@ pub fn collide_voxels(
     tolerances: &Tolerances,
     previous: &[Manifold],
 ) -> Clusters {
-    collide_voxels_with_scratch(first, second, tolerances, previous, &mut Scratch::default())
+    collide_voxels_with_scratch(
+        first,
+        second,
+        tolerances,
+        previous,
+        &mut Scratch::default(),
+        (None, &Lookahead::default()),
+    )
 }
 
 /// Fraction of a cell added to the reach of a row cull, so that rounding
@@ -1021,65 +1247,401 @@ impl RowCull {
     }
 }
 
-/// Collides a voxel pair using reusable candidate buffers.
+/// The cells of a grid against one box, given in the frame of the grid: the
+/// separating axes of a cell and the box and their reach along each, worked
+/// out once, so that a cell is tested by its offset from the box alone.
+struct CellBox {
+    /// Separating axes of a cell and the box.
+    cache: SeparationCache,
+    /// Centre of the box in the frame of the grid.
+    center: Vec3,
+    /// Half the edge of a cell.
+    half: f32,
+}
+
+impl CellBox {
+    /// Prepares the cells of `voxels` against a box posed by `local` in the
+    /// frame of the grid.
+    fn new(voxels: &VoxelCollision, local: &BoxPose) -> Self {
+        let half = voxels.size() * 0.5;
+        let cube = BoxPose {
+            half_extents: Vec3::new(half, half, half),
+            basis: Basis::IDENTITY,
+            ..BoxPose::default()
+        };
+        let turned = BoxPose {
+            center: Vec3::ZERO,
+            ..*local
+        };
+        Self {
+            cache: SeparationCache::new(&cube, &turned),
+            center: local.center,
+            half,
+        }
+    }
+
+    /// Tests one cell against the box and appends its contact points through
+    /// open faces to `found`: the four corners of the face of the cell that
+    /// meets a face of the box square on, and otherwise the corner of the
+    /// cell that reaches deepest along the normal. Returns the materials of
+    /// the two when the cell sank deep into the box.
+    fn collide_cell(
+        &self,
+        voxels: &VoxelCollision,
+        (cell, flags): ([i32; 3], u8),
+        material: &Material,
+        speculative: f32,
+        found: &mut Scratch,
+    ) -> Option<(Material, Material)> {
+        let center = voxels.cell_center(cell[0], cell[1], cell[2]);
+        let apart = self.center - center;
+        let (index, separation) = self.cache.best_within(apart, speculative)?;
+        let material_a = voxels.material_at(cell[0], cell[1], cell[2]);
+        let (normal, _) = self.cache.oriented(index, apart);
+        let mut result = Manifold {
+            normal,
+            ..Manifold::default()
+        };
+        let face = UNIT_AXES
+            .iter()
+            .position(|axis| axis.dot(normal).abs() > FACE_ALIGNED);
+        match face {
+            Some(along) => {
+                let sides = [UNIT_AXES[(along + 1) % 3], UNIT_AXES[(along + 2) % 3]];
+                let base = center + normal * (self.half + separation * 0.5);
+                for (corner, (u, v)) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let point = &mut result.points[corner];
+                    point.point = base + (sides[0] * u + sides[1] * v) * self.half;
+                    point.separation = separation;
+                    point.feature_id = corner as u32 + 1;
+                }
+                result.point_count = 4;
+            }
+            None => {
+                let reach =
+                    Vec3::new(normal.x.signum(), normal.y.signum(), normal.z.signum()) * self.half;
+                let point = &mut result.points[0];
+                point.point = center + reach + normal * (separation * 0.5);
+                point.separation = separation;
+                point.feature_id = 5;
+                result.point_count = 1;
+            }
+        }
+        push_points(
+            &result,
+            voxels.size(),
+            flags,
+            None,
+            feature_hash(cell_index(voxels.dims(), cell[0], cell[1], cell[2]), 0, 0),
+            (material_a, material),
+            found,
+        )
+    }
+}
+
+/// Rows of cells from which a scan is split into parts.
+const SPLIT_ROWS: usize = 2048;
+
+/// Rows of cells of a part of a split scan.
+const ROWS_PER_PART: usize = 256;
+
+/// A scan of the solid cells of a voxel shape against a collider, prepared
+/// once and walked in rows, the rows of a layer in order and the layers in
+/// order, all at once or a range of rows at a time.
+struct Scan<'a> {
+    /// The grid walked.
+    voxels: &'a VoxelCollision,
+    /// What its cells are tested against.
+    second: Collider<'a>,
+    /// Pose of the collider in the frame of the grid.
+    local: BoxPose,
+    /// What the cells of two voxel shapes share, against a voxel shape.
+    pair: Option<CellPair<'a>>,
+    /// What the cells share against a box.
+    cell_box: Option<CellBox>,
+    /// The first and last cell of the grid within reach of the collider.
+    range: Option<([i32; 3], [i32; 3])>,
+    /// The cull of the rows.
+    cull: RowCull,
+    /// Collision tolerances, with the speculative distance of the points
+    /// kept.
+    tolerances: Tolerances,
+    /// Relative motion of the grid over the step, in its own frame.
+    heading: Vec3,
+}
+
+impl<'a> Scan<'a> {
+    /// Prepares the scan of the grid of `first` against `second`, the grid
+    /// moving by `look.sweep` in world space relative to the collider, or
+    /// nothing when no cell of the grid lies within reach of the collider,
+    /// before anything of the cells is prepared.
+    fn new(
+        first: (&BoxPose, &'a VoxelCollision),
+        second: &Collider<'a>,
+        tolerances: &Tolerances,
+        look: &Lookahead,
+    ) -> Option<Self> {
+        let (pose_a, voxels) = first;
+        let local = relative_pose(pose_a, second.pose());
+        let sweep = pose_a.basis.transposed() * look.sweep;
+        let mut swept = local;
+        swept.center = local.center - sweep * 0.5;
+        swept.half_extents = local.half_extents + absolute(local.basis.transposed() * sweep) * 0.5;
+        let bounds = box_aabb(&swept);
+        let center = (bounds.min + bounds.max) * 0.5;
+        let radius = (bounds.max - bounds.min) * 0.5;
+        let heading = pose_a.basis.transposed() * look.heading;
+        let around = if look.sweep == Vec3::ZERO {
+            look.reach
+        } else {
+            0.0
+        };
+        let range = cell_range(
+            voxels,
+            center,
+            radius,
+            tolerances.speculative_distance + around,
+        )?;
+        let in_frame = Lookahead {
+            sweep,
+            reach: look.reach,
+            heading,
+            checked: look.checked,
+        };
+        let pair = match second {
+            Collider::Voxels(_, other) => {
+                Some(CellPair::new(voxels, other, &local, tolerances, &in_frame))
+            }
+            Collider::Box(_, _) => None,
+        };
+        let cell_box = match second {
+            Collider::Box(_, _) => Some(CellBox::new(voxels, &local)),
+            _ => None,
+        };
+        Some(Self {
+            voxels,
+            second: *second,
+            local,
+            pair,
+            cell_box,
+            range: Some(range),
+            cull: RowCull::new(voxels, &swept, tolerances.speculative_distance + around),
+            tolerances: Tolerances {
+                speculative_distance: tolerances.speculative_distance + look.reach,
+                ..*tolerances
+            },
+            heading,
+        })
+    }
+
+    /// Returns the number of rows the scan walks.
+    fn rows(&self) -> usize {
+        self.range.map_or(0, |(low, high)| {
+            (high[2] - low[2] + 1) as usize * (high[1] - low[1] + 1) as usize
+        })
+    }
+
+    /// Tests the cells of a range of rows and hands their contact points to
+    /// `found`. Returns the materials of two cells that sank deep into each
+    /// other, which ends the scan.
+    fn walk(&self, rows: Range<usize>, found: &mut Scratch) -> Option<(Material, Material)> {
+        let (low, high) = self.range?;
+        let per_layer = (high[1] - low[1] + 1) as usize;
+        for row in rows {
+            let z = low[2] + (row / per_layer) as i32;
+            let y = low[1] + (row % per_layer) as i32;
+            let surface = self.voxels.surface_range(y, z, low[0], high[0]);
+            if surface.is_empty() {
+                continue;
+            }
+            let (first, last) = self.cull.span(y, z);
+            for x in (*surface.start()).max(first)..=(*surface.end()).min(last) {
+                let flags = self.voxels.flags_at(x, y, z);
+                if flags & SOLID == 0 || flags & OPEN_FACES == 0 {
+                    continue;
+                }
+                let deep = match (&self.pair, &self.cell_box, self.second) {
+                    (Some(pair), _, _) => pair.collide_cell([x, y, z], flags, found),
+                    (None, Some(cell_box), Collider::Box(_, material)) => cell_box.collide_cell(
+                        self.voxels,
+                        ([x, y, z], flags),
+                        material,
+                        self.tolerances.speculative_distance,
+                        found,
+                    ),
+                    (None, _, _) => None,
+                };
+                if deep.is_some() {
+                    return deep;
+                }
+            }
+        }
+        None
+    }
+
+    /// Walks every row into `scratch`. A scan of [`SPLIT_ROWS`] rows or more
+    /// is split into parts of [`ROWS_PER_PART`] rows, on `pool` when it is
+    /// given: each part groups the points it finds in a scratch of its own,
+    /// and the points each part kept are handed to `scratch` in row order.
+    /// Which scans are split follows from the rows alone, so the result does
+    /// not depend on the pool, and a part keeps a bounded number of points
+    /// however many cells it meets.
+    fn walk_all(&self, scratch: &mut Scratch, pool: Option<&Pool>) -> Option<(Material, Material)> {
+        let rows = self.rows();
+        if rows < SPLIT_ROWS {
+            return self.walk(0..rows, scratch);
+        }
+        let speculative = scratch.speculative_distance;
+        let count = rows.div_ceil(ROWS_PER_PART);
+        let mut parts = std::mem::take(&mut scratch.parts);
+        if parts.len() < count {
+            parts.resize_with(count, Mutex::default);
+        }
+        blocks::run_split(pool, count, 1, |range| {
+            for index in range {
+                let mut part = parts[index].lock().unwrap_or_else(PoisonError::into_inner);
+                part.found.reset(speculative);
+                let start = index * ROWS_PER_PART;
+                part.deep = self.walk(start..rows.min(start + ROWS_PER_PART), &mut part.found);
+            }
+        });
+        let mut deep = None;
+        for part in &mut parts[..count] {
+            let part = part.get_mut().unwrap_or_else(PoisonError::into_inner);
+            if part.deep.is_some() {
+                deep = part.deep;
+                break;
+            }
+            scratch.absorb(&mut part.found);
+        }
+        scratch.parts = parts;
+        deep
+    }
+}
+
+/// What a part of a split scan found, kept between scans so that a split
+/// scan allocates nothing once the parts have grown.
+#[derive(Debug, Default)]
+struct Part {
+    /// The points it kept.
+    found: Scratch,
+    /// The materials of two cells that sank deep into each other, which end
+    /// the scan.
+    deep: Option<(Material, Material)>,
+}
+
+/// How far a scan of a moving voxel shape looks: the shape moves by `sweep`
+/// in world space relative to the other during the step, and points up to
+/// `reach` farther apart than the speculative distance are kept. The cells
+/// of the other are looked up along the path of each cell, so a scan that
+/// looks ahead costs in proportion to how far it looks and not its cube;
+/// without a sweep, they are looked up all round, `reach` farther.
+/// `heading` is the relative motion of the shape over the whole step, which
+/// says which way to part two shapes that sank deep into each other.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Lookahead {
+    /// Relative motion of the shape walked that the scan looks along.
+    pub sweep: Vec3,
+    /// Extra speculative distance.
+    pub reach: f32,
+    /// Relative motion of the shape walked over the step.
+    pub heading: Vec3,
+    /// Whether the caller found the two shapes within reach of each other,
+    /// so that the scan need not test their boxes again.
+    pub checked: bool,
+}
+
+impl Lookahead {
+    /// Returns the lookahead seen from the other shape: the motions
+    /// reversed.
+    fn reversed(&self) -> Self {
+        Self {
+            sweep: -self.sweep,
+            reach: self.reach,
+            heading: -self.heading,
+            checked: self.checked,
+        }
+    }
+}
+
+/// Returns a vector of the absolute values of the components of another.
+fn absolute(vector: Vec3) -> Vec3 {
+    Vec3::new(vector.x.abs(), vector.y.abs(), vector.z.abs())
+}
+
+/// Collides a voxel pair using reusable candidate buffers, scanning a pair
+/// with many rows of cells on `pool` when it is given, and looking ahead as
+/// `look` asks. A grid whose cells are all solid with one material is its
+/// box: two such grids meet as two boxes, and a scan walks only the cells of
+/// the other grid against the box. When the scan looks ahead, two such grids
+/// still walk the cells of the first against the box of the second, whose
+/// many points hold a fast thin shape that turns as it strikes far better
+/// than the one face or edge two boxes meet at.
 pub(crate) fn collide_voxels_with_scratch(
     first: (&BoxPose, &VoxelCollision),
     second: &Collider<'_>,
     tolerances: &Tolerances,
     previous: &[Manifold],
     scratch: &mut Scratch,
+    (pool, look): (Option<&Pool>, &Lookahead),
 ) -> Clusters {
     let (pose_a, voxels_a) = first;
-    if boxes_parted_beyond(pose_a, second.pose(), tolerances.speculative_distance) {
-        return Clusters::default();
-    }
-    let local = relative_pose(pose_a, second.pose());
-    let bounds = box_aabb(&local);
-    let center = (bounds.min + bounds.max) * 0.5;
-    let radius = (bounds.max - bounds.min) * 0.5;
-    scratch.reset(tolerances.speculative_distance);
-    let pair = match second {
-        Collider::Voxels(_, other) => Some(CellPair::new(voxels_a, other, &local, tolerances)),
-        Collider::Box(_, _) => None,
-    };
-    let mut deep = None;
-    if let Some((low, high)) = cell_range(voxels_a, center, radius, tolerances.speculative_distance)
-    {
-        let cull = RowCull::new(voxels_a, &local, tolerances.speculative_distance);
-        'cells: for z in low[2]..=high[2] {
-            for y in low[1]..=high[1] {
-                let surface = voxels_a.surface_range(y, z, low[0], high[0]);
-                if surface.is_empty() {
-                    continue;
-                }
-                let (first, last) = cull.span(y, z);
-                for x in (*surface.start()).max(first)..=(*surface.end()).min(last) {
-                    let flags = voxels_a.flags_at(x, y, z);
-                    if flags & SOLID == 0 || flags & OPEN_FACES == 0 {
-                        continue;
-                    }
-                    deep = match (&pair, second) {
-                        (Some(pair), _) => pair.collide_cell([x, y, z], flags, scratch),
-                        (None, Collider::Box(_, material)) => collide_cell_box(
-                            voxels_a,
-                            [x, y, z],
-                            flags,
-                            (&local, material),
-                            tolerances,
-                            scratch,
-                        ),
-                        (None, Collider::Voxels(_, _)) => None,
-                    };
-                    if deep.is_some() {
-                        break 'cells;
-                    }
-                }
+    let ahead = look.reach > 0.0 || look.sweep != Vec3::ZERO;
+    let second = &solid_box(*second);
+    if let Some(material_a) = voxels_a.solid_box_material() {
+        match *second {
+            Collider::Box(pose_b, material_b) if !ahead => {
+                return collide_solid_boxes(
+                    (pose_a, material_a),
+                    (pose_b, material_b),
+                    (tolerances, look),
+                    voxels_a.size(),
+                    previous,
+                );
             }
+            Collider::Voxels(pose_b, voxels_b) => {
+                return collide_box_voxels_with_scratch(
+                    (pose_a, material_a),
+                    (pose_b, voxels_b),
+                    tolerances,
+                    previous,
+                    scratch,
+                    (pool, look),
+                );
+            }
+            Collider::Box(_, _) => {}
         }
     }
+    let kept = Tolerances {
+        speculative_distance: tolerances.speculative_distance + look.reach,
+        ..*tolerances
+    };
+    if !look.checked
+        && boxes_parted_beyond(
+            pose_a,
+            second.pose(),
+            kept.speculative_distance + look.sweep.length(),
+        )
+    {
+        return Clusters::default();
+    }
+    let Some(scan) = Scan::new(first, second, tolerances, look) else {
+        return Clusters::default();
+    };
+    scratch.reset(kept.speculative_distance);
+    let deep = scan.walk_all(scratch, pool);
     if let Some(materials) = deep {
-        scratch.reset(tolerances.speculative_distance);
-        push_sunk_points(voxels_a, &local, tolerances, &materials, scratch);
+        scratch.reset(kept.speculative_distance);
+        push_sunk_points(
+            voxels_a,
+            (&scan.local, scan.heading),
+            &kept,
+            &materials,
+            scratch,
+        );
     }
     let mut result = Clusters::default();
     scratch.order_clusters();
@@ -1096,7 +1658,7 @@ pub(crate) fn collide_voxels_with_scratch(
             &mut cluster.points,
             count,
             cluster.normal,
-            tolerances.speculative_distance,
+            kept.speculative_distance,
             manifold,
         );
         if manifold.point_count == 0 {
@@ -1173,16 +1735,25 @@ pub fn collide_box_voxels(
     tolerances: &Tolerances,
     previous: &[Manifold],
 ) -> Clusters {
-    collide_box_voxels_with_scratch(boxed, voxels, tolerances, previous, &mut Scratch::default())
+    collide_box_voxels_with_scratch(
+        boxed,
+        voxels,
+        tolerances,
+        previous,
+        &mut Scratch::default(),
+        (None, &Lookahead::default()),
+    )
 }
 
-/// Collides a box and voxel grid using reusable candidate buffers.
+/// Collides a box and voxel grid using reusable candidate buffers, scanning
+/// on `pool` as [`collide_voxels_with_scratch`] does.
 pub(crate) fn collide_box_voxels_with_scratch(
     boxed: (&BoxPose, &Material),
     voxels: (&BoxPose, &VoxelCollision),
     tolerances: &Tolerances,
     previous: &[Manifold],
     scratch: &mut Scratch,
+    (pool, look): (Option<&Pool>, &Lookahead),
 ) -> Clusters {
     let mut result = collide_voxels_with_scratch(
         voxels,
@@ -1190,6 +1761,7 @@ pub(crate) fn collide_box_voxels_with_scratch(
         tolerances,
         &[],
         scratch,
+        (pool, &look.reversed()),
     );
     for index in 0..result.count {
         result.manifolds[index] = flip_manifold(&result.manifolds[index]);
@@ -1215,6 +1787,10 @@ fn flip_manifold(manifold: &Manifold) -> Manifold {
     flipped
 }
 
+/// How many times cheaper, by [`walked_cells`], the smaller of two grids must
+/// be to walk before a scan walks it instead of the larger.
+const WALK_SWITCH: f32 = 4.0;
+
 /// The number of cells of a grid, solid or not.
 fn cell_count(voxels: &VoxelCollision) -> u64 {
     voxels
@@ -1229,28 +1805,43 @@ fn cell_count(voxels: &VoxelCollision) -> u64 {
 ///
 /// A scan walks the cells of one grid inside the bounds of the other and
 /// looks the cells of the other up around each. It walks the grid of more
-/// cells: the few rows of a building that a piece of rubble lies within are
-/// read in a stretch and are mostly empty, while walking the rubble would
-/// look into the building around every cell of it. Which grid is walked
-/// follows from the two grids alone, so a pair is scanned the same way every
-/// step and its feature ids stay.
+/// cells, whose rows within the bounds of a small piece are read in a
+/// stretch, unless [`walked_cells`] finds the other far cheaper to walk: a
+/// falling tower beside a small building walks the building's cells, not its
+/// own hundreds of thousands. Of two grids that are each their box, the
+/// larger is walked against the box of the smaller, whose many points hold a
+/// fast thin slab better. The scan runs on `pool` as
+/// [`collide_voxels_with_scratch`] does.
 pub(crate) fn collide_voxel_pair_with_scratch(
     a: (&BoxPose, &VoxelCollision),
     b: (&BoxPose, &VoxelCollision),
     tolerances: &Tolerances,
     scratch: &mut Scratch,
+    (pool, look): (Option<&Pool>, &Lookahead),
 ) -> Clusters {
-    if cell_count(b.1) <= cell_count(a.1) {
+    let walk_a = if a.1.solid_box_material().is_some() && b.1.solid_box_material().is_some() {
+        cell_count(b.1) <= cell_count(a.1)
+    } else {
+        walks_first(a, b)
+    };
+    if walk_a {
         return collide_voxels_with_scratch(
             a,
             &Collider::Voxels(b.0, b.1),
             tolerances,
             &[],
             scratch,
+            (pool, look),
         );
     }
-    let mut result =
-        collide_voxels_with_scratch(b, &Collider::Voxels(a.0, a.1), tolerances, &[], scratch);
+    let mut result = collide_voxels_with_scratch(
+        b,
+        &Collider::Voxels(a.0, a.1),
+        tolerances,
+        &[],
+        scratch,
+        (pool, &look.reversed()),
+    );
     for index in 0..result.count {
         result.manifolds[index] = flip_manifold(&result.manifolds[index]);
         let (second, first) = result.materials[index];
@@ -1259,19 +1850,80 @@ pub(crate) fn collide_voxel_pair_with_scratch(
     result
 }
 
+/// Estimates how many cells a walk of a grid visits against the box of
+/// another shape: the stretches of its rows between their first and last
+/// surface cells that lie within the box of the other, which is what a walk
+/// reads.
+fn walked_cells(walker: (&BoxPose, &VoxelCollision), other: &BoxPose) -> f32 {
+    let (pose, voxels) = walker;
+    let bounds = box_aabb(other);
+    let to_grid = pose.basis.transposed();
+    let center = to_grid * ((bounds.min + bounds.max) * 0.5 - pose.center);
+    let half = (bounds.max - bounds.min) * 0.5;
+    let radius = Vec3::new(
+        half.x * to_grid.x.x.abs() + half.y * to_grid.y.x.abs() + half.z * to_grid.z.x.abs(),
+        half.x * to_grid.x.y.abs() + half.y * to_grid.y.y.abs() + half.z * to_grid.z.y.abs(),
+        half.x * to_grid.x.z.abs() + half.y * to_grid.y.z.abs() + half.z * to_grid.z.z.abs(),
+    );
+    let Some((low, high)) = cell_range(voxels, center, radius, 0.0) else {
+        return 0.0;
+    };
+    let mut cells = 0_u64;
+    for z in low[2]..=high[2] {
+        for y in low[1]..=high[1] {
+            let row = voxels.surface_range(y, z, low[0], high[0]);
+            cells += (row.end() - row.start() + 1).max(0) as u64;
+        }
+    }
+    cells as f32
+}
+
+/// Grids of fewer cells than this, against another grid of fewer, are walked
+/// by size alone, without estimating the cost of either walk.
+const ESTIMATE_CELLS: u64 = 65_536;
+
+/// Tells whether a scan of two grids walks the first: the grid of more cells,
+/// unless one is large and [`walked_cells`] finds the other far cheaper to
+/// walk, as a crumb beside a building or a falling tower beside a small
+/// building is. The choice follows from the two grids and their poses alone.
+fn walks_first(a: (&BoxPose, &VoxelCollision), b: (&BoxPose, &VoxelCollision)) -> bool {
+    let (count_a, count_b) = (cell_count(a.1), cell_count(b.1));
+    let larger_a = count_b <= count_a;
+    if count_a.max(count_b) < ESTIMATE_CELLS {
+        return larger_a;
+    }
+    let (cost_a, cost_b) = (walked_cells(a, b.0), walked_cells(b, a.0));
+    if larger_a {
+        cost_a <= WALK_SWITCH * cost_b
+    } else {
+        WALK_SWITCH * cost_a < cost_b
+    }
+}
+
 /// Tells whether any solid cell of `first` sinks into `second` by more than
 /// `depth`, stopping at the first that does. Closed faces are not considered:
-/// cells that touch have no depth. Of two voxel shapes the grid of more
-/// cells is the one walked, as in [`collide_voxel_pair_with_scratch`]; the
-/// answer does not depend on which.
+/// cells that touch have no depth. Of two voxel shapes the one walked is the
+/// one [`walks_first`] picks; the answer does not depend on which.
 pub fn sinks_into(
     first: (&BoxPose, &VoxelCollision),
     second: &Collider<'_>,
     tolerances: &Tolerances,
     depth: f32,
 ) -> bool {
+    let second = &solid_box(*second);
+    if let Some(material) = first.1.solid_box_material() {
+        return match *second {
+            Collider::Box(pose, _) => !boxes_parted_beyond(first.0, pose, depth),
+            Collider::Voxels(pose, other) => sinks_into(
+                (pose, other),
+                &Collider::Box(first.0, material),
+                tolerances,
+                depth,
+            ),
+        };
+    }
     if let Collider::Voxels(pose, other) = second
-        && cell_count(other) > cell_count(first.1)
+        && !walks_first(first, (pose, other))
     {
         return sinks_into(
             (pose, other),
@@ -1281,6 +1933,9 @@ pub fn sinks_into(
         );
     }
     let (pose_a, voxels_a) = first;
+    if boxes_parted_beyond(pose_a, second.pose(), depth) {
+        return false;
+    }
     let local = relative_pose(pose_a, second.pose());
     let bounds = box_aabb(&local);
     let center = (bounds.min + bounds.max) * 0.5;
@@ -1291,8 +1946,18 @@ pub fn sinks_into(
     };
     let half = voxels_a.size() * 0.5;
     let separation_cache = match second {
-        Collider::Voxels(_, other) => Some(cell_separation_cache(voxels_a, other, &local.basis)),
-        Collider::Box(_, _) => None,
+        Collider::Voxels(_, other) => cell_separation_cache(voxels_a, other, &local.basis),
+        Collider::Box(_, _) => SeparationCache::new(
+            &BoxPose {
+                half_extents: Vec3::new(half, half, half),
+                basis: Basis::IDENTITY,
+                ..BoxPose::default()
+            },
+            &BoxPose {
+                center: Vec3::ZERO,
+                ..local
+            },
+        ),
     };
     let cull = RowCull::new(voxels_a, &local, tolerances.speculative_distance);
     for z in low[2]..=high[2] {
@@ -1312,14 +1977,7 @@ pub fn sinks_into(
                     center: voxels_a.cell_center(x, y, z),
                     basis: Basis::IDENTITY,
                 };
-                if cell_sinks(
-                    &cube,
-                    second,
-                    &local,
-                    tolerances,
-                    depth,
-                    separation_cache.as_ref(),
-                ) {
+                if cell_sinks(&cube, second, &local, tolerances, depth, &separation_cache) {
                     return true;
                 }
             }
@@ -1329,18 +1987,18 @@ pub fn sinks_into(
 }
 
 /// Tells whether a cube sinks into a collider by more than `depth`.
-/// `separation_cache` holds the axes of the cube and a cell of a voxel
-/// collider.
+/// `separation_cache` holds the axes of the cube and the box of a plain
+/// collider, or of a cell of a voxel collider.
 fn cell_sinks(
     cube: &BoxPose,
     second: &Collider<'_>,
     local: &BoxPose,
     tolerances: &Tolerances,
     depth: f32,
-    separation_cache: Option<&SeparationCache>,
+    separation_cache: &SeparationCache,
 ) -> bool {
     match second {
-        Collider::Box(_, _) => box_separation(cube, local).distance < depth,
+        Collider::Box(_, _) => separation_cache.closer_than(local.center - cube.center, depth),
         Collider::Voxels(_, other) => {
             let to_b = local.basis.transposed();
             let center_b = to_b * (cube.center - local.center);
@@ -1369,17 +2027,7 @@ fn cell_sinks(
                         if apart.dot(apart) > reach * reach {
                             continue;
                         }
-                        let sinks = separation_cache.map_or_else(
-                            || {
-                                let cube_b = BoxPose {
-                                    half_extents: Vec3::new(half_b, half_b, half_b),
-                                    center,
-                                    basis: local.basis,
-                                };
-                                box_separation(cube, &cube_b).distance < depth
-                            },
-                            |cache| cache.closer_than(apart, depth),
-                        );
+                        let sinks = separation_cache.closer_than(apart, depth);
                         if sinks {
                             return true;
                         }

@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use voxel_math::{Transform, Vec3, select_max, select_min};
 
 use crate::bands::{material_hardness, material_type};
+use crate::fracture::CellBits;
 use crate::grid::{Coord, Grid, VOXEL_SIZE_METERS};
 
 /// Metres from the edge of what breaks within which a cell is pulverised
@@ -117,8 +118,8 @@ struct Impact {
 #[derive(Clone, Debug)]
 pub struct Damage {
     /// The cells the holes removed, by key, with what became of each: hole
-    /// after hole, the cells of one hole in grid order. A cell two holes
-    /// reached is listed twice, and is as the first has it.
+    /// after hole, the cells of one hole in grid order. A cell is listed
+    /// once, as the first hole that reached it has it.
     carved: Vec<(u32, Carved)>,
     /// How many holes listed cells.
     holes: u32,
@@ -127,6 +128,10 @@ pub struct Damage {
     /// The sum of the peaks of the impacts, which the stress of no cell
     /// exceeds.
     peak: f32,
+    /// The cells a hole has listed, so that a cell many holes reach is
+    /// listed once, as the first hole has it: the thousands of holes of a
+    /// blast overlap, and each would otherwise list the cells again.
+    taken: CellBits,
 }
 
 /// The key of a cell: its coordinates packed so that keys are in grid order,
@@ -453,12 +458,13 @@ fn overlap((low, high): Bounds, (first, last): Bounds) -> bool {
 
 impl Damage {
     /// Creates an empty field for a grid.
-    pub fn new(_grid: &Grid) -> Self {
+    pub fn new(grid: &Grid) -> Self {
         Self {
             carved: Vec::new(),
             holes: 0,
             impacts: Vec::new(),
             peak: 0.0,
+            taken: CellBits::new(grid.dims().volume()),
         }
     }
 
@@ -640,9 +646,10 @@ impl Damage {
                 _ => 0.0,
             }
         };
-        let mut limits = [f32::NAN; 256];
+        let mut cached: (u8, f32) = (0, 0.0);
         let furthest = (soft * (1.0 + WOBBLE) + 0.015) / size;
         let before = self.carved.len();
+
         let cells = grid.cells();
 
         for z in min_z..=max_z {
@@ -672,13 +679,11 @@ impl Damage {
                     if material == 0 {
                         continue;
                     }
-                    let known = limits[usize::from(material)];
-                    let limit = if known.is_nan() {
-                        let found = limit_of(material);
-                        limits[usize::from(material)] = found;
-                        found
+                    let limit = if cached.0 == material {
+                        cached.1
                     } else {
-                        known
+                        cached = (material, limit_of(material));
+                        cached.1
                     };
                     if limit <= 0.0 {
                         continue;
@@ -700,6 +705,11 @@ impl Damage {
                         y: y as u32,
                         z: z as u32,
                     };
+                    let index = grid.index_of(coord);
+                    if self.taken.holds(index) {
+                        continue;
+                    }
+                    self.taken.set(index);
                     self.carved
                         .push((key(coord), if dust { Carved::Dust } else { Carved::Debris }));
                 }

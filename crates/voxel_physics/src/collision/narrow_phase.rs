@@ -586,6 +586,31 @@ pub fn boxes_parted_beyond(a: &BoxPose, b: &BoxPose, limit: f32) -> bool {
     false
 }
 
+/// Tells whether two boxes stay parted by more than `limit` while the first
+/// moves by `travel` relative to the second: along the axis that parted
+/// them last time, `hint` when it is a unit vector, or one of the six face
+/// axes of the boxes, their gap less the part of the travel along it exceeds
+/// `limit`. The edge axes are left out: boxes parted only along one of them
+/// are rare, and the answer may be no where yes was right, never the other
+/// way.
+pub fn boxes_swept_apart(
+    a: &BoxPose,
+    b: &BoxPose,
+    (travel, hint): (Vec3, Vec3),
+    limit: f32,
+) -> bool {
+    let parted = |n: Vec3| separation_along(a, b, n) - travel.dot(n).abs() > limit;
+    if hint.dot(hint) > 0.5 && parted(hint) {
+        return true;
+    }
+    for i in 0..6 {
+        if parted(face_axis(a, b, i)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Separating axes and projected radii shared by boxes with fixed extents and orientations.
 #[derive(Clone, Debug)]
 pub(super) struct SeparationCache {
@@ -595,6 +620,8 @@ pub(super) struct SeparationCache {
     radius_a: [f32; 15],
     /// Projected radius of the second box along each axis.
     radius_b: [f32; 15],
+    /// Sum of the two projected radii along each axis.
+    radius_sum: [f32; 15],
     /// Number of live axes.
     count: usize,
 }
@@ -606,6 +633,7 @@ impl SeparationCache {
             axes: [Vec3::ZERO; 15],
             radius_a: [0.0; 15],
             radius_b: [0.0; 15],
+            radius_sum: [0.0; 15],
             count: 0,
         };
         for i in 0..6 {
@@ -627,21 +655,19 @@ impl SeparationCache {
         self.axes[index] = axis;
         self.radius_a[index] = projected_radius(a, axis);
         self.radius_b[index] = projected_radius(b, axis);
+        self.radius_sum[index] = self.radius_a[index] + self.radius_b[index];
         self.count += 1;
     }
 
     /// Finds the index of the axis of greatest separation for a displacement
-    /// and that separation, retaining the axis order and operand association
-    /// of the box separation search; the first axis with the largest distance
-    /// wins. Nothing when the separation exceeds `limit`: the search stops at
-    /// the first axis that parts the boxes by more, which most pairs of cells
+    /// and that separation; the first axis with the largest distance wins.
+    /// Nothing when the separation exceeds `limit`: the search stops at the
+    /// first axis that parts the boxes by more, which most pairs of cells
     /// that are not in contact have among their first.
     pub(super) fn best_within(&self, displacement: Vec3, limit: f32) -> Option<(usize, f32)> {
         let mut best = (0, -f32::MAX);
         for index in 0..self.count {
-            let distance = displacement.dot(self.axes[index]).abs()
-                - self.radius_a[index]
-                - self.radius_b[index];
+            let distance = displacement.dot(self.axes[index]).abs() - self.radius_sum[index];
             if distance > limit {
                 return None;
             }
@@ -682,9 +708,7 @@ impl SeparationCache {
     /// `depth`, stopping at the first axis that says otherwise.
     pub(super) fn closer_than(&self, displacement: Vec3, depth: f32) -> bool {
         for index in 0..self.count {
-            let distance = displacement.dot(self.axes[index]).abs()
-                - self.radius_a[index]
-                - self.radius_b[index];
+            let distance = displacement.dot(self.axes[index]).abs() - self.radius_sum[index];
             if distance >= depth {
                 return false;
             }
