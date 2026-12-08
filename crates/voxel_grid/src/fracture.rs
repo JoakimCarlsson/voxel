@@ -196,7 +196,7 @@ impl Fracture {
         let mut failed = debris_groups(dims, &debris, &sites);
         failed.retain(|group| group.count >= CRUMB_CELLS);
 
-        let around = if grid.is_connected() || dims.volume() >= ASSUME_JOINED_CELLS {
+        let around = if grid.is_connected() || dims.volume() >= LOOK_AROUND_CELLS {
             solid_around(grid, &held, &sites, anchors, dynamic_source)
         } else {
             None
@@ -1008,14 +1008,8 @@ fn joined_outside(
 /// grid, when no group reaches an outermost layer, when two that do are not
 /// joined or the search for their join gave up, and when the group that
 /// stays would not clearly be the one a search of the whole grid retains.
-///
-/// A grid of [`ASSUME_JOINED_CELLS`] or more, such as a whole building, is
-/// searched at the first margin alone, never grown and never whole: the
-/// groups that reach the outermost layers of the boxes are taken to be
-/// joined, without a flood for the way between
-/// them, and what lies wholly inside a box comes loose. A piece that hangs
-/// by a long way round then stays, which a search of the building's tens of
-/// millions of cells in one step would have let fall.
+/// The caller then searches the whole grid, so a floor cut off from the rest
+/// of a building falls however large the building is.
 fn solid_around(
     grid: &Grid,
     held: &RowsWithout<'_>,
@@ -1024,16 +1018,10 @@ fn solid_around(
     dynamic_source: bool,
 ) -> Option<Around> {
     let mut steps = vec![0_usize; sites.len()];
-    let huge = grid.dims().volume() >= ASSUME_JOINED_CELLS;
-    let rounds = if huge { 0 } else { AROUND_ROUNDS };
-    for _ in 0..rounds {
+    for _ in 0..AROUND_ROUNDS {
         let margins: Vec<u32> = steps.iter().map(|&step| AROUND_MARGINS[step]).collect();
-        let unjoined = match solid_within(
-            grid,
-            held,
-            (sites, &margins),
-            (anchors, dynamic_source, false),
-        ) {
+        let unjoined = match solid_within(grid, held, (sites, &margins), (anchors, dynamic_source))
+        {
             Ok(found) => return Some(found),
             Err(unjoined) => unjoined,
         };
@@ -1052,27 +1040,17 @@ fn solid_around(
             break;
         }
     }
-    if !huge {
-        return None;
-    }
-    let margins: Vec<u32> = vec![AROUND_MARGINS[0]; sites.len()];
-    solid_within(
-        grid,
-        held,
-        (sites, &margins),
-        (anchors, dynamic_source, true),
-    )
-    .ok()
+    None
 }
 
 /// Times the boxes of a fracture are searched with some of them grown before
 /// the whole grid is searched instead.
 const AROUND_ROUNDS: usize = 4;
 
-/// Cells of a grid from which a fracture never searches the whole grid when
-/// it can find the groups around the failed cells, taking the groups that
-/// reach out of the boxes to be joined.
-const ASSUME_JOINED_CELLS: usize = 1 << 22;
+/// Cells of a grid from which a fracture looks for the groups around the
+/// failed cells first even when the grid does not remember being one group:
+/// a search of a whole building is worth sparing whenever the boxes tell.
+const LOOK_AROUND_CELLS: usize = 1 << 22;
 
 /// The share of a grid the boxes may be together, as one in this many, for
 /// the groups to be looked for in the boxes alone: larger boxes cost about
@@ -1080,16 +1058,9 @@ const ASSUME_JOINED_CELLS: usize = 1 << 22;
 /// what stays.
 const AROUND_SHARE: usize = 4;
 
-/// The share of a grid, as one in this many, the boxes may be together when
-/// the groups that reach out of them are taken to be joined: a search of
-/// half a building around its damage costs more than a search of all of it.
-const ASSUMED_SHARE: usize = 2;
-
 /// Looks for the groups a fracture leaves in the boxes of the failed cells,
 /// each grown by its margin of `margins`, as [`solid_around`] describes.
-/// Grown boxes that overlap or touch are united first. With `assume_joined`
-/// the groups that reach out of the boxes are taken to be joined without a
-/// search for the way between them.
+/// Grown boxes that overlap or touch are united first.
 ///
 /// # Errors
 ///
@@ -1101,7 +1072,7 @@ fn solid_within(
     grid: &Grid,
     held: &RowsWithout<'_>,
     (sites, margins): (&[Site], &[u32]),
-    (anchors, dynamic_source, assume_joined): (Anchors, bool, bool),
+    (anchors, dynamic_source): (Anchors, bool),
 ) -> Result<Around, Vec<usize>> {
     let dims = grid.dims();
     let end = Coord {
@@ -1134,12 +1105,7 @@ fn solid_within(
         .map(|sites| sites.iter().map(|&site| margins[site]).max().unwrap_or(0))
         .collect();
     let cells_within: usize = grown.iter().map(cells_in).sum();
-    let share = if assume_joined {
-        ASSUMED_SHARE
-    } else {
-        AROUND_SHARE
-    };
-    if cells_within * share > dims.volume() {
+    if cells_within * AROUND_SHARE > dims.volume() {
         return Err(Vec::new());
     }
     let mut groups: Vec<Component> = Vec::new();
@@ -1168,10 +1134,7 @@ fn solid_within(
         .filter(|&index| reaches[index])
         .max_by_key(|&index| (groups[index].count, usize::MAX - index))
         .ok_or_else(Vec::new)?;
-    if !assume_joined
-        && let Some(home) =
-            joined_outside(grid, held, (&groups, &homes), &reaches, (&grown, &reach))
-    {
+    if let Some(home) = joined_outside(grid, held, (&groups, &homes), &reaches, (&grown, &reach)) {
         return Err(std::mem::take(&mut members[home]));
     }
     let merged = || {
@@ -2073,6 +2036,76 @@ mod tests {
         assert_eq!(roof.as_ref().map(solid_cells), Some(27));
         fracture.retain_in(&mut grid);
         assert_eq!(grid.get(Coord { x: 0, y: 7, z: 0 }), Ok(0));
+    }
+
+    /// A roof on a pillar in a grid of [`LOOK_AROUND_CELLS`] cells falls
+    /// when the pillar is cut far below it, though it reaches out of the box
+    /// searched around the cut.
+    #[test]
+    fn a_huge_grid_drops_a_roof_cut_off_far_from_the_cut() {
+        let palette: Vec<_> = (0..=255u8).map(default_material).collect();
+        let dims = Dims {
+            x: 128,
+            y: 256,
+            z: 128,
+        };
+        assert!(dims.volume() >= LOOK_AROUND_CELLS);
+        let Ok(mut grid) = Grid::new(dims, Vec3::ZERO, &palette) else {
+            panic!("the grid should be valid");
+        };
+        let boxes = [
+            (
+                Coord { x: 0, y: 0, z: 0 },
+                Coord {
+                    x: 127,
+                    y: 0,
+                    z: 127,
+                },
+            ),
+            (
+                Coord { x: 64, y: 1, z: 64 },
+                Coord {
+                    x: 64,
+                    y: 254,
+                    z: 64,
+                },
+            ),
+            (
+                Coord { x: 0, y: 255, z: 0 },
+                Coord {
+                    x: 127,
+                    y: 255,
+                    z: 127,
+                },
+            ),
+        ];
+        for (min, max) in boxes {
+            assert!(grid.fill(CellBox { min, max }, 140).is_ok());
+        }
+        let mut damage = Damage::new(&grid);
+        let params = ImpactParams {
+            radius: 0.06,
+            falloff_radius: 0.05,
+            fixed_step_seconds: 1.0 / 60.0,
+        };
+        damage.add_impact(
+            &grid,
+            &Transform::IDENTITY,
+            Vec3::new(6.45, 2.05, 6.45),
+            1.0e9,
+            &params,
+        );
+        let Some(fracture) = Fracture::analyze(&grid, &damage, 0, false, false) else {
+            panic!("the pillar should break");
+        };
+        let solid = fracture.groups(Group::Solid);
+        assert_eq!(solid.len(), 2);
+        assert_eq!(fracture.retained(), Some(0));
+        assert!(solid[0].anchored());
+        assert!(!solid[1].anchored());
+        assert_eq!(solid[1].max().y, 255);
+        fracture.retain_in(&mut grid);
+        assert_eq!(grid.get(Coord { x: 0, y: 255, z: 0 }), Ok(0));
     }
 
     #[test]
