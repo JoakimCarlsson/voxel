@@ -32,8 +32,8 @@ mod world;
 
 pub use bodies::Host as BodiesHost;
 pub use bodies::{
-    Analysis, Blow, Bodies, Body, Break, Carve, Collider, ColliderMaterial, Component, FailedCell,
-    GridView, Group, Hole, Impact, ImpactParams, Kind as BodyKind, Motion,
+    Analysis, Blow, Bodies, Body, Break, Carve, Collider, ColliderMaterial, Component, Crush,
+    FailedCell, GridView, Group, Hole, Impact, ImpactParams, Kind as BodyKind, Motion,
     Outcome as DestructionOutcome, Piece, Pose, Replaced, Settings, ShapeRef, Split,
     Stats as DestructionStats, Summary, build_changed_colliders, build_colliders,
 };

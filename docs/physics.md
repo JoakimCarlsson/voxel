@@ -498,6 +498,60 @@ Every other impact spreads stress over the voxels within
 `stress_falloff_radius`, and a voxel fails when the stress it has taken this
 step reaches its material's `strength`.
 
+An impact also crushes. A collision loses energy, half the impulse of the
+contact times its closing speed, and that energy is spent breaking up both
+bodies from where they touched. Only the 64 strongest impacts of a step are
+turned into damage, but each stands for all the energy its two bodies lost
+at every point they touched, so the whole weight of a landing counts however
+many points share it. An impact of a debris body counts as well when it
+stops 100 kg or more: the crumb is caught under something heavy. A voxel
+takes two fifths of its material's `strength` times its volume, so a voxel
+of plaster takes 80 J and one of concrete 480 J, and the two bodies share
+the energy by how easily the material each is struck in gives way, one over
+its strength: concrete that lands on wood mostly destroys the wood, and a
+material of infinite strength, or the ground, takes nothing and leaves it
+all to the other body. A static body pays like any other.
+
+The two bodies are crushed differently, by the boxes of their grids:
+
+- The smaller one, or the only one when the other is the ground, is crushed
+  from the contact from voxel to touching voxel, nearest first by a distance
+  that counts four times as much along the way the bodies closed as across
+  it. It loses a layer off the face that struck, never across a gap, until
+  the energy is spent, a voxel it cannot pay for is in the way, or the
+  ragged distance from the contact reaches 6 m. A slow topple loses a thin
+  layer and a long fall metres; what lies behind the crush stays whole,
+  comes loose by connectivity as below, and is crushed again on its own
+  next impact.
+- The larger one is crushed only where the smaller is in its way: the voxels
+  that the box of the smaller, rounded to the ball that fits it and grown by
+  0.25 m with a ragged edge, would sweep along the way the bodies closed,
+  and no deeper than 0.6 m. A boulder thrown at a wall therefore breaks a
+  ragged hole of its own size and not a ball as large as its energy.
+
+When everything a crush could reach has gone and energy is left, that energy
+has passed: nine tenths of that share of the impulse of the contact is taken
+back from the two bodies when the fracture is applied, never more than the
+same share of their closing speed. What broke through a floor carries on
+with the speed it has left and strikes what lies beneath, so a heavy chunk
+has its weight behind it, a boulder goes on through wall after wall until
+its energy is gone, and the storeys above a floor that is taken out come
+down into the storeys below instead of resting on them.
+
+The rubble a struck body sheds is thrown out sideways from where it was
+struck, across the direction of the blow, at three tenths of the closing
+speed and at most 7 m/s, so what is left of the body has room to drive on
+into where the rubble was.
+
+The crushed voxels come away as debris, cracked into rubble like the debris
+of any other break. Only the dust of the cracks vanishes, and the voxels
+within 0.2 m of the edge of a hole that a body breaks through, so the rubble
+does not wedge in the hole it came out of. A body at rest closes slower than
+`minimum_impact_speed` and is not crushed, and neither are two bodies whose
+contacts stop less than 300 kg between them, impulse over closing speed:
+rubble lands without being ground down further. There is no switch for it
+beside `enabled`.
+
 A hole does not go by stress. It removes every voxel within a radius of its
 middle that depends on the hardness class of the voxel's material band: the
 soft radius for the softest class, the medium radius for brick, concrete and
@@ -554,12 +608,14 @@ What the failures leave behind is decided by connectivity, never per voxel:
   as one rigid shape. Dynamic voxel bodies start with an angular damping of
   0.24 a second, which leaves 0.996 of a body's spin after a step, so the
   debris tumbles to rest.
-- A body spends its first 8 steps unable to take part
-  in destruction, as either side of an impact. Pieces are created exactly where
-  they broke off, still touching what they came from, and without the settle
-  window their first contacts feed straight back into the stress field: one hit
-  then removes a third of a wall in a chain reaction instead of punching a hole
-  in it.
+- A body spends its first 8 steps settling. A body a game created takes part
+  in no impact meanwhile. A piece takes none of the body it broke off or of
+  the pieces that broke off with it: pieces are created exactly where they
+  broke off, still touching what they came from, and without the settle
+  window their first contacts feed straight back into the stress field, so
+  one hit removes a third of a wall in a chain reaction instead of punching
+  a hole in it. Against everything else a piece counts at once, so a chunk
+  that lands within those steps is crushed like any other.
 
 The stress field, the flood fills and the pieces are computed by the crate
 `voxel_grid`. The scene turns each impact into a call that adds its stress to

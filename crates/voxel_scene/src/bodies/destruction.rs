@@ -1,7 +1,8 @@
 //! The destruction pass: the step's impacts become stress in the grids of the
-//! bodies they hit and its holes carve the grids they reach, the cells that
-//! fail break off and split the bodies into pieces, and the pieces become
-//! bodies of their own.
+//! bodies they hit and its holes carve the grids they reach, the energy a
+//! collision loses crushes both bodies from where they touched, the cells
+//! that fail break off and split the bodies into pieces, and the pieces
+//! become bodies of their own.
 
 use voxel_grid::{Color, VOXEL_SIZE_METERS};
 use voxel_math::{Transform, Vec3, select_max, select_min};
@@ -10,8 +11,35 @@ use voxel_slot::Handle;
 use super::{Bodies, Body, Host, Kind, colliders};
 use crate::runtime::Failure;
 
-/// Physics steps after creation during which a body is treated as settling.
+/// Physics steps after creation during which a body is treated as settling:
+/// a body a game made takes no impact, and a piece none of the body it broke
+/// off or of the pieces that broke off with it.
 const SETTLE_STEPS: u64 = 8;
+
+/// The share of the energy a collision loses that crushes the two bodies.
+const CRUSH_SHARE: f32 = 1.0;
+
+/// Kilograms the touching points of two bodies have to stop between them
+/// for their collision to crush: the impulse of each over its closing
+/// speed. Rubble weighs less, so what a crush breaks off is not crushed on
+/// into crumbs, and the many small pieces of a blast cost no crush each.
+const CRUSH_MASS: f32 = 300.0;
+
+/// The share of the impulse of a collision that is taken back when what was
+/// struck gave way with energy to spare.
+const CARRY_ON: f32 = 0.9;
+
+/// The share of the closing speed of a collision at which the rubble it
+/// breaks off is thrown out sideways from where the bodies touched, so that
+/// what is left has room to drive on into it.
+const SCATTER: f32 = 0.3;
+
+/// The fastest rubble is thrown out sideways, in metres a second.
+const SCATTER_LIMIT: f32 = 7.0;
+
+/// Half cells from where a body is struck, along the way it is struck, that
+/// are looked through for the material that takes the hit.
+const STRUCK_HALF_CELLS: u16 = 16;
 
 /// The most voxels a pass breaks off.
 const BREAK_LIMIT: usize = 4096;
@@ -138,6 +166,22 @@ pub struct Carve {
     pub hole: u32,
 }
 
+/// The energy a collision lost at one touching point that crushes one body:
+/// from the point inwards along the direction, until it is used up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crush {
+    /// Where the bodies touched, in world space.
+    pub point: Vec3,
+    /// The unit direction into the body along which the bodies closed.
+    pub direction: Vec3,
+    /// The energy to spend, in joules.
+    pub energy: f32,
+    /// The box of the other body, when it is a voxel body: its pose and its
+    /// size in metres along its axes from its origin. Only the cells in the
+    /// way of the box are crushed.
+    pub against: Option<(Transform, Vec3)>,
+}
+
 /// One fracture a pass is going to ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Analysis {
@@ -202,6 +246,10 @@ pub struct Summary {
     pub retained: i32,
     /// The mass of the failed cells.
     pub failed_mass: f32,
+    /// Joules the collisions of the pass offered the grid to crush it.
+    pub crush_offered: f32,
+    /// Joules of them that found nothing left to break in their way.
+    pub crush_passed: f32,
 }
 
 /// One group of cells of a fracture; laid out with a fixed field order.
@@ -281,6 +329,8 @@ pub struct Piece {
     /// The entity of the source body, whose groups and activity the piece
     /// inherits.
     pub source: Handle,
+    /// The body of the source.
+    pub source_body: Handle,
     /// The kind of group.
     pub group: Group,
     /// The index of the group.
@@ -304,6 +354,8 @@ pub struct Piece {
 struct PieceSpec {
     /// The entity of the source body.
     source: Handle,
+    /// The body of the source.
+    source_body: Handle,
     /// The kind of group.
     group: Group,
     /// The index of the group.
@@ -312,6 +364,19 @@ struct PieceSpec {
     kind: Kind,
     /// The anchor layer of the source body.
     anchor_below: i32,
+    /// How the piece is thrown out from where its source was struck.
+    scatter: Option<Scatter>,
+}
+
+/// How the rubble of a struck body is thrown out.
+#[derive(Clone, Copy)]
+struct Scatter {
+    /// Where the body was struck, in world space.
+    from: Vec3,
+    /// The unit direction the body was struck along.
+    along: Vec3,
+    /// Metres a second a piece is thrown out at, across that direction.
+    speed: f32,
 }
 
 /// The stress and impulse a body gathered during a pass, kept until a later
@@ -325,6 +390,13 @@ pub(super) struct Damage {
     impulse: Vec3,
     /// The fastest closing speed.
     closing_speed: f32,
+    /// The collisions that crushed the body.
+    contacts: Vec<Contact>,
+    /// Where the body was struck, in its own space: the points of the hits,
+    /// each times its impulse, summed.
+    struck: Vec3,
+    /// The impulses of the hits, summed.
+    struck_weight: f32,
 }
 
 /// The fractures one pass started, which a later pass applies.
@@ -357,6 +429,35 @@ pub(super) struct Hit {
     direction: Vec3,
     /// How fast the shapes approach.
     closing_speed: f32,
+    /// Joules of the collision that crush the body; zero for a hit that
+    /// crushes nothing.
+    energy: f32,
+    /// The box of the voxel body the crush is against: its pose and its size
+    /// in metres; in the space of the body for a held hit.
+    against: Option<(Transform, Vec3)>,
+    /// The collision the hit is of, for a hit that crushes.
+    contact: Option<Contact>,
+}
+
+/// A collision that crushes a body, kept to give the two shapes their speed
+/// back when the body gives way.
+#[derive(Clone, Copy)]
+struct Contact {
+    /// The first shape.
+    first: ShapeRef,
+    /// The second shape.
+    second: ShapeRef,
+    /// The contact normal in world space, from the first to the second.
+    normal: Vec3,
+    /// How fast the shapes closed.
+    speed: f32,
+    /// The impulse of the contact.
+    impulse: f32,
+    /// The share of the energy the collision lost that was offered to the
+    /// body.
+    share: f32,
+    /// Joules the collision lost at the point.
+    lost: f32,
 }
 
 /// The bodies of a pass by the index of their physics bodies.
@@ -408,6 +509,63 @@ fn settled(bodies: &Bodies, handle: Handle) -> bool {
             .is_none_or(|body| bodies.physics_step - body.created_step >= SETTLE_STEPS)
 }
 
+/// The two physics bodies of an impact: the index and generation of the
+/// rigid and of the static body of each shape.
+type Pair = [(u32, u32); 4];
+
+/// The two physics bodies of an impact.
+const fn pair_of(impact: &Impact) -> Pair {
+    [
+        (impact.shape_a.rigid.index, impact.shape_a.rigid.generation),
+        (impact.shape_a.fixed.index, impact.shape_a.fixed.generation),
+        (impact.shape_b.rigid.index, impact.shape_b.rigid.generation),
+        (impact.shape_b.fixed.index, impact.shape_b.fixed.generation),
+    ]
+}
+
+/// What the touching points of two bodies stopped between them in a step.
+#[derive(Clone, Copy, Default)]
+struct Stopped {
+    /// Joules the points lost: half the impulse of each times its closing
+    /// speed.
+    lost: f32,
+    /// Kilograms the points stopped: the impulse of each over its closing
+    /// speed.
+    mass: f32,
+}
+
+impl Stopped {
+    /// Counts one touching point.
+    fn add(&mut self, impact: &Impact) {
+        self.lost += 0.5 * impact.impulse * impact.closing_speed;
+        self.mass += impact.impulse / select_max(impact.closing_speed, 1.0e-3);
+    }
+}
+
+/// Whether an impact between two bodies is left out because one of them is
+/// settling: a body a game made within [`SETTLE_STEPS`] takes no impact, and
+/// a piece that young none of the body it broke off or of a piece as young
+/// that broke off the same body, which it is made touching.
+fn settling(bodies: &Bodies, first: Handle, second: Handle) -> bool {
+    let young = |handle: Handle| {
+        bodies
+            .get(handle)
+            .filter(|body| bodies.physics_step - body.created_step < SETTLE_STEPS)
+    };
+    match (young(first), young(second)) {
+        (None, None) => false,
+        (Some(piece), None) => !piece.fragment || piece.source == second,
+        (None, Some(piece)) => !piece.fragment || piece.source == first,
+        (Some(one), Some(other)) => {
+            !one.fragment
+                || !other.fragment
+                || one.source == other.source
+                || one.source == second
+                || other.source == first
+        }
+    }
+}
+
 /// The damage a pass has gathered so far.
 #[derive(Default)]
 struct Pass {
@@ -440,6 +598,9 @@ impl Pass {
                 slot: u32::try_from(damages.len()).unwrap_or(u32::MAX),
                 impulse: Vec3::ZERO,
                 closing_speed: 0.0,
+                contacts: Vec::new(),
+                struck: Vec3::ZERO,
+                struck_weight: 0.0,
             });
             damages.len() - 1
         });
@@ -466,10 +627,10 @@ fn scattered_axis(seed: u64) -> Vec3 {
 }
 
 impl Bodies {
-    /// Adds the stress of one hit to the body it hit. A hit on a body whose
-    /// fracture is being worked out is held, where it struck the body, for
-    /// the pass after that fracture is applied, up to [`HELD_LIMIT`] of
-    /// them.
+    /// Adds the stress of one hit to the body it hit, and notes the crush
+    /// its energy pays for. A hit on a body whose fracture is being worked
+    /// out is held, where it struck the body, for the pass after that
+    /// fracture is applied, up to [`HELD_LIMIT`] of them.
     fn accumulate<H: Host>(
         &mut self,
         host: &mut H,
@@ -486,31 +647,107 @@ impl Bodies {
             if self.held_hits.len() < HELD_LIMIT {
                 let pose = host.pose(&body).transform;
                 let inverse = pose.basis.transposed();
+                let into = pose.inverse_orthonormal();
                 self.held_hits.push(HeldHit {
                     body: handle,
                     hit: Hit {
                         world: inverse * (hit.world - pose.origin),
                         direction: inverse * hit.direction,
                         closing_speed: hit.closing_speed,
+                        energy: hit.energy,
+                        against: hit
+                            .against
+                            .map(|(other, size)| (into.compose(&other), size)),
+                        contact: hit.contact,
                     },
                     impulse,
                 });
             }
             return Ok(());
         }
+        let pose = host.pose(&body).transform;
         let Some(found) = pass.damage_of(handle) else {
             return Ok(());
         };
         found.impulse += hit.direction * impulse;
         found.closing_speed = select_max(found.closing_speed, hit.closing_speed);
+        found.struck += (pose.basis.transposed() * (hit.world - pose.origin)) * impulse;
+        found.struck_weight += impulse;
         let slot = found.slot;
-        let pose = host.pose(&body).transform;
+        if let Some(contact) = hit.contact.filter(|_| hit.energy > 0.0) {
+            found.contacts.push(contact);
+        }
         let params = ImpactParams {
             radius: settings.maximum_damage_radius,
             falloff_radius: settings.stress_falloff_radius,
             fixed_step_seconds: host.fixed_step_seconds(),
         };
-        host.add_damage(slot, body.grid, &pose, hit.world, impulse, &params)
+        host.add_damage(slot, body.grid, &pose, hit.world, impulse, &params)?;
+        if hit.energy <= 0.0 {
+            return Ok(());
+        }
+        host.add_crush(
+            slot,
+            body.grid,
+            &pose,
+            &Crush {
+                point: hit.world,
+                direction: hit.direction,
+                energy: hit.energy,
+                against: hit.against,
+            },
+        )
+    }
+
+    /// The box of the grid of a voxel body: its pose and its size in metres
+    /// along its axes; none for no voxel body.
+    fn box_of<H: Host>(&self, host: &mut H, handle: Handle) -> Option<(Transform, Vec3)> {
+        let body = *self.get(handle)?;
+        let dims = host.grid_view(body.grid)?.dims;
+        let size = Vec3::new(dims.x as f32, dims.y as f32, dims.z as f32) * VOXEL_SIZE_METERS;
+        Some((host.pose(&body).transform, size))
+    }
+
+    /// The strength of the material of a body where a hit strikes it, and
+    /// where that is in world space: the first cell with mass from the point
+    /// of the hit along its direction, within [`STRUCK_HALF_CELLS`] half
+    /// cells; a point up to a cell outside the grid is taken at its edge.
+    /// Infinite, at the point of the hit, for no body and where no cell is
+    /// found, as for a material that never breaks.
+    fn struck<H: Host>(&self, host: &mut H, handle: Handle, hit: &Hit) -> (f32, Vec3) {
+        let nothing = (f32::INFINITY, hit.world);
+        let Some(&body) = self.get(handle) else {
+            return nothing;
+        };
+        let pose = host.pose(&body).transform;
+        let inverse = pose.basis.transposed();
+        let local = inverse * (hit.world - pose.origin);
+        let along = inverse * hit.direction;
+        let Some(view) = host.grid_view(body.grid) else {
+            return nothing;
+        };
+        let dims = [view.dims.x, view.dims.y, view.dims.z];
+        for step in 0..=STRUCK_HALF_CELLS {
+            let reached = local + along * (f32::from(step) * 0.5 * VOXEL_SIZE_METERS);
+            let at = reached / VOXEL_SIZE_METERS;
+            let cell = [at.x.floor(), at.y.floor(), at.z.floor()];
+            if (0..3).any(|axis| cell[axis] < -1.0 || cell[axis] > dims[axis] as f32) {
+                continue;
+            }
+            let cell = [0, 1, 2].map(|axis| {
+                (select_max(cell[axis], 0.0) as usize).min(dims[axis].saturating_sub(1) as usize)
+            });
+            let index = cell[0] + dims[0] as usize * (cell[1] + dims[1] as usize * cell[2]);
+            let material = view.cells.get(index).copied().unwrap_or(0);
+            if let Some(entry) = view
+                .palette
+                .get(usize::from(material))
+                .filter(|entry| material != 0 && entry.density > 0.0)
+            {
+                return (entry.strength, pose.transform_point(reached));
+            }
+        }
+        nothing
     }
 
     /// Applies the fractures that are due, then turns this step's impacts,
@@ -769,6 +1006,9 @@ impl Bodies {
                 world: blow.point,
                 direction: blow.direction,
                 closing_speed: blow.speed,
+                energy: 0.0,
+                against: None,
+                contact: None,
             };
             for &(handle, transform, size) in &within {
                 let local = transform.basis.transposed() * (blow.point - transform.origin);
@@ -792,6 +1032,20 @@ impl Bodies {
     /// for the pass [`LATENCY`] steps on to apply. A body whose fracture is
     /// still being worked out takes no damage meanwhile, so that its
     /// fracture is found in the grid it is applied to.
+    ///
+    /// Only the strongest impacts are turned into damage, and each of those
+    /// stands for all the energy its two bodies lost at every point they
+    /// touched, so none of the weight of a landing is left out.
+    ///
+    /// An impact also crushes: the energy the collision lost at the point,
+    /// half its impulse times its closing speed, is shared between the two
+    /// bodies by how easily the material each is struck in gives way, one
+    /// over its strength, so the weaker takes the most and what never breaks
+    /// takes none. Two bodies whose points stop less than [`CRUSH_MASS`]
+    /// between them crush nothing. The body with the larger box is crushed
+    /// only where the box of the smaller is in its way, and is given the
+    /// contacts to hand back their speed should it give way; the smaller is
+    /// crushed from the contact as far as its share reaches.
     fn destroy<H: Host>(
         &mut self,
         host: &mut H,
@@ -831,6 +1085,12 @@ impl Bodies {
                 world: pose.transform_point(held.hit.world),
                 direction: pose.basis * held.hit.direction,
                 closing_speed: held.hit.closing_speed,
+                energy: held.hit.energy,
+                against: held
+                    .hit
+                    .against
+                    .map(|(other, size)| (pose.compose(&other), size)),
+                contact: held.hit.contact,
             };
             self.accumulate(host, &mut pass, held.body, &hit, held.impulse, settings)?;
         }
@@ -838,29 +1098,80 @@ impl Bodies {
             .iter()
             .filter(|impact| impact.closing_speed >= settings.minimum_impact_speed)
             .collect();
+        let mut whole: std::collections::BTreeMap<Pair, Stopped> =
+            std::collections::BTreeMap::new();
+        for impact in &strongest {
+            whole.entry(pair_of(impact)).or_default().add(impact);
+        }
         if strongest.len() > IMPACT_LIMIT {
             strongest.sort_by(|a, b| b.impulse.total_cmp(&a.impulse));
             strongest.truncate(IMPACT_LIMIT);
         }
-        for impact in strongest {
+        let mut kept: std::collections::BTreeMap<Pair, Stopped> = std::collections::BTreeMap::new();
+        for impact in &strongest {
+            kept.entry(pair_of(impact)).or_default().add(impact);
+        }
+        for &impact in &strongest {
             let first = owners.body_of(self, &impact.shape_a);
             let second = owners.body_of(self, &impact.shape_b);
-            if !settled(self, first) || !settled(self, second) {
+            if settling(self, first, second) {
                 continue;
             }
             self.outcome.stats.impacts += 1;
             let offset = VOXEL_SIZE_METERS * 0.25;
-            let toward = Hit {
+            let boxes = [self.box_of(host, first), self.box_of(host, second)];
+            let room = boxes
+                .map(|found| found.map_or(f32::INFINITY, |(_, size)| size.x * size.y * size.z));
+            let mut toward = Hit {
                 world: impact.point - impact.normal * offset,
                 direction: -impact.normal,
                 closing_speed: impact.closing_speed,
+                energy: 0.0,
+                against: boxes[1].filter(|_| room[1] < room[0]),
+                contact: None,
             };
-            self.accumulate(host, &mut pass, first, &toward, impact.impulse, settings)?;
-            let away = Hit {
+            let mut away = Hit {
                 world: impact.point + impact.normal * offset,
                 direction: impact.normal,
                 closing_speed: impact.closing_speed,
+                energy: 0.0,
+                against: boxes[0].filter(|_| room[0] < room[1]),
+                contact: None,
             };
+            let pair = pair_of(impact);
+            let all = whole.get(&pair).copied().unwrap_or_default();
+            let part = kept.get(&pair).copied().unwrap_or_default();
+            let stands_for = if part.lost > 0.0 {
+                all.lost / part.lost
+            } else {
+                1.0
+            };
+            let lost = 0.5 * impact.impulse * impact.closing_speed * CRUSH_SHARE * stands_for;
+            let struck = [
+                self.struck(host, first, &toward),
+                self.struck(host, second, &away),
+            ];
+            toward.world = struck[0].1;
+            away.world = struck[1].1;
+            let give = [1.0 / struck[0].0, 1.0 / struck[1].0];
+            let heavy = all.mass >= CRUSH_MASS;
+            if heavy && lost > 0.0 && give[0] + give[1] > 0.0 {
+                let shares = [0, 1].map(|side| give[side] / (give[0] + give[1]));
+                let contact = |share: f32| Contact {
+                    first: impact.shape_a,
+                    second: impact.shape_b,
+                    normal: impact.normal,
+                    speed: impact.closing_speed,
+                    impulse: impact.impulse * stands_for,
+                    share,
+                    lost,
+                };
+                toward.energy = lost * shares[0];
+                toward.contact = Some(contact(shares[0]));
+                away.energy = lost * shares[1];
+                away.contact = Some(contact(shares[1]));
+            }
+            self.accumulate(host, &mut pass, first, &toward, impact.impulse, settings)?;
             self.accumulate(host, &mut pass, second, &away, impact.impulse, settings)?;
         }
         self.strike(host, blows, &mut pass, settings)?;
@@ -909,7 +1220,43 @@ impl Bodies {
         };
         let outcome = self.apply_fracture(host, damage, &body, &summary);
         host.end_fracture();
-        outcome
+        outcome?;
+        if summary.crush_passed > 0.0 && summary.crush_offered > 0.0 {
+            let passed = select_min(summary.crush_passed / summary.crush_offered, 1.0);
+            let same = |one: &Contact, other: &Contact| {
+                (
+                    one.first.rigid,
+                    one.first.fixed,
+                    one.second.rigid,
+                    one.second.fixed,
+                ) == (
+                    other.first.rigid,
+                    other.first.fixed,
+                    other.second.rigid,
+                    other.second.fixed,
+                )
+            };
+            for contact in &damage.contacts {
+                let together: f32 = damage
+                    .contacts
+                    .iter()
+                    .filter(|other| same(contact, other))
+                    .map(|other| other.lost)
+                    .sum();
+                if together <= 0.0 {
+                    continue;
+                }
+                let weight = contact.lost / together;
+                let kept = contact.share * passed * CARRY_ON;
+                host.carry_on(
+                    &contact.first,
+                    &contact.second,
+                    contact.normal,
+                    (contact.impulse * kept, contact.speed * weight * kept),
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Applies the fracture the host kept to the body it was found in.
@@ -974,10 +1321,12 @@ impl Bodies {
             };
             let spec = PieceSpec {
                 source,
+                source_body: handle,
                 group: Group::Solid,
                 index,
                 kind,
                 anchor_below: body.anchor_below,
+                scatter: None,
             };
             self.make_piece(host, &spec, &transform, &motion)?;
         }
@@ -998,13 +1347,24 @@ impl Bodies {
             linear: released_velocity,
             angular: motion.angular,
         };
+        let thrown = select_min(damage.closing_speed * SCATTER, SCATTER_LIMIT);
+        let scatter =
+            (damage.struck_weight > 0.0 && released_impulse > 0.0 && thrown > 0.0).then(|| {
+                Scatter {
+                    from: transform.transform_point(damage.struck / damage.struck_weight),
+                    along: damage.impulse / released_impulse,
+                    speed: thrown,
+                }
+            });
         for index in 0..summary.failed_count {
             let spec = PieceSpec {
                 source,
+                source_body: handle,
                 group: Group::Failed,
                 index,
                 kind: Kind::Dynamic,
                 anchor_below: -1,
+                scatter,
             };
             self.make_piece(host, &spec, &transform, &released)?;
         }
@@ -1057,6 +1417,8 @@ impl Bodies {
     /// The piece is never held at its sides, whatever its source was. A
     /// dynamic piece lighter than [`SPIN_MASS_LIMIT`] is set spinning at
     /// [`SPIN_KICK`] about an axis that follows from the step and its handle.
+    /// A piece with a scatter is also thrown out from where its source was
+    /// struck, across the direction it was struck along.
     fn make_piece<H: Host>(
         &mut self,
         host: &mut H,
@@ -1067,11 +1429,30 @@ impl Bodies {
         let PieceSpec {
             source,
             group,
+            source_body,
             index,
             kind,
             anchor_below,
+            scatter,
         } = *spec;
         let component = host.component(group, index);
+        let thrown = scatter.map_or(Vec3::ZERO, |scatter| {
+            let middle = source_transform.transform_point(
+                Vec3::new(
+                    (component.min[0] + component.max[0] + 1) as f32,
+                    (component.min[1] + component.max[1] + 1) as f32,
+                    (component.min[2] + component.max[2] + 1) as f32,
+                ) * (0.5 * VOXEL_SIZE_METERS),
+            );
+            let away = middle - scatter.from;
+            let across = away - scatter.along * away.dot(scatter.along);
+            let length = across.length();
+            if length > 1.0e-3 {
+                across * (scatter.speed / length)
+            } else {
+                Vec3::ZERO
+            }
+        });
         let size = VOXEL_SIZE_METERS;
         let mut transform = *source_transform;
         transform.origin = source_transform.transform_point(Vec3::new(
@@ -1089,6 +1470,7 @@ impl Bodies {
             collider_version: 0,
             created_step: self.physics_step,
             fragment: true,
+            source: source_body,
         });
         let spin = if kind == Kind::Dynamic && component.mass < SPIN_MASS_LIMIT {
             let seed = (self.physics_step << 32) ^ u64::from(handle.index);
@@ -1098,13 +1480,14 @@ impl Bodies {
         };
         let piece = Piece {
             source,
+            source_body,
             group,
             index,
             kind,
             anchor_below: anchor_below - i32::try_from(component.min[1]).unwrap_or(0),
             transform,
             motion: Motion {
-                linear: motion.linear,
+                linear: motion.linear + thrown,
                 angular: motion.angular + spin,
             },
             body: handle,
@@ -1130,5 +1513,55 @@ impl Bodies {
         });
         self.outcome.stats.bodies_created += 1;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A body made at a step, by a game or as a piece of `source`.
+    fn body(created_step: u64, source: Option<Handle>) -> Body {
+        Body {
+            grid: Handle::default(),
+            rigid: Handle::default(),
+            fixed: Handle::default(),
+            kind: Kind::Dynamic,
+            anchor_below: -1,
+            anchor_sides: false,
+            collider_version: 0,
+            created_step,
+            fragment: source.is_some(),
+            source: source.unwrap_or_default(),
+        }
+    }
+
+    /// A new piece ignores the body it broke off and the pieces that broke
+    /// off with it, and takes the impacts of everything else at once; a new
+    /// body a game made ignores every impact.
+    #[test]
+    fn a_new_piece_ignores_only_what_it_broke_off() {
+        let mut bodies = Bodies::new();
+        bodies.physics_step = 100;
+        let source = bodies.insert(body(0, None));
+        let stranger = bodies.insert(body(0, None));
+        let piece = bodies.insert(body(98, Some(source)));
+        let sibling = bodies.insert(body(98, Some(source)));
+        let other_piece = bodies.insert(body(98, Some(stranger)));
+        let old_piece = bodies.insert(body(50, Some(source)));
+        let placed = bodies.insert(body(98, None));
+        let ground = Handle::default();
+        assert!(settling(&bodies, piece, source));
+        assert!(settling(&bodies, source, piece));
+        assert!(settling(&bodies, piece, sibling));
+        assert!(!settling(&bodies, piece, stranger));
+        assert!(!settling(&bodies, piece, other_piece));
+        assert!(!settling(&bodies, piece, old_piece));
+        assert!(!settling(&bodies, piece, ground));
+        assert!(!settling(&bodies, ground, piece));
+        assert!(!settling(&bodies, old_piece, source));
+        assert!(settling(&bodies, placed, ground));
+        assert!(settling(&bodies, stranger, placed));
+        assert!(!settling(&bodies, source, stranger));
     }
 }

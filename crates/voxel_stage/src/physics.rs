@@ -72,6 +72,9 @@ pub(crate) struct Simulation {
     /// The holes to carve out of the grid of each stress field of the pass
     /// in progress, each with the pose of the body that owns the grid.
     pub(crate) carves: Vec<Vec<(voxel_math::Transform, voxel_grid::Hole)>>,
+    /// The crushes of the grid of each stress field of the pass in progress,
+    /// each with the pose of the body that owns the grid.
+    pub(crate) crushes: Vec<Vec<(voxel_math::Transform, voxel_grid::Crush)>>,
     /// The fracture the pass in progress keeps.
     pub(crate) fracture: Option<Fracture>,
     /// The thread that works out the fractures a pass starts, once a pass
@@ -124,6 +127,7 @@ impl Simulation {
             breaks: Vec::new(),
             damages: Vec::new(),
             carves: Vec::new(),
+            crushes: Vec::new(),
             fracture: None,
             analyst: None,
             prepared: Vec::new(),

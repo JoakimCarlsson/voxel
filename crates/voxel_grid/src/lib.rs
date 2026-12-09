@@ -21,7 +21,10 @@ pub use bands::{
     default_material, material_band_first, material_hardness, material_is_solid, material_preset,
     material_type, material_type_name,
 };
-pub use damage::{Damage, Hole, ImpactParams, MAXIMUM_HOLE_RADIUS, RIM_METERS};
+pub use damage::{
+    Crush, Crushed, Damage, Hole, ImpactParams, MAXIMUM_CRUSH_REACH, MAXIMUM_HOLE_RADIUS,
+    RIM_METERS,
+};
 pub use error::Error;
 pub use fracture::{Component, FailedCell, Fracture, Group};
 pub use grid::{CellBox, Coord, Dims, Grid, MAX_DIM, PALETTE_SIZE, VOXEL_SIZE_METERS, fewer_boxes};

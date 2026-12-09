@@ -22,8 +22,8 @@ pub use colliders::{
     build_changed as build_changed_colliders,
 };
 pub use destruction::{
-    Analysis, Blow, Break, Carve, Component, FailedCell, Group, Hole, Impact, ImpactParams, Motion,
-    Piece, Pose, Replaced, Settings, ShapeRef, Split, Stats, Summary,
+    Analysis, Blow, Break, Carve, Component, Crush, FailedCell, Group, Hole, Impact, ImpactParams,
+    Motion, Piece, Pose, Replaced, Settings, ShapeRef, Split, Stats, Summary,
 };
 
 /// A profiler zone open until it is dropped.
@@ -79,6 +79,9 @@ pub struct Body {
     pub created_step: u64,
     /// Whether destruction made the body, so that it may be debris.
     pub fragment: bool,
+    /// The body the body broke off, for one destruction made; that body may
+    /// be gone since.
+    pub source: Handle,
 }
 
 /// The actions the physics step asks of whoever owns the scene's objects.
@@ -153,6 +156,17 @@ pub trait Host {
     /// holes of one field are carved in that order, when its fracture is
     /// worked out.
     fn add_holes(&mut self, carves: &[Carve], holes: &[Hole]) -> Result<(), Failure>;
+    /// Notes a crush of the grid of a stress field, which is made for the
+    /// grid when the slot is the next one. The crushes of one field are
+    /// worked out in the order they were noted, after its holes, when its
+    /// fracture is worked out. `pose` is that of the body that owns the grid.
+    fn add_crush(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+        pose: &Transform,
+        crush: &Crush,
+    ) -> Result<(), Failure>;
     /// Starts working out what the stress fields and holes of the pass
     /// break, for each of `wanted`, and takes the stress fields of the pass
     /// with it. The host may work them out on other threads while the scene
@@ -198,6 +212,14 @@ pub trait Host {
         pose: &Transform,
         motion: &Motion,
     ) -> Result<Replaced, Failure>;
+    /// Takes back part of the impulse two shapes stopped each other with,
+    /// when what one of them struck gave way: the newton seconds of `push`
+    /// along `normal`, which points from the first to the second, push the
+    /// first on along it and the second back. Neither body is sped up by
+    /// more than its share by mass of the metres a second of `push`; a body
+    /// that does not move takes nothing, and a shape whose body is gone is
+    /// passed over.
+    fn carry_on(&mut self, first: &ShapeRef, second: &ShapeRef, normal: Vec3, push: (f32, f32));
     /// Destroys a voxel body's physics body and grid and clears its records.
     fn destroy_body(&mut self, entity: Handle, handle: Handle, body: &Body) -> Result<(), Failure>;
     /// Creates the grid, physics body and entity of a piece of the kept

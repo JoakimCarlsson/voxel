@@ -123,6 +123,7 @@ impl Stage {
             collider_version: 0,
             created_step: self.sim.table.physics_step(),
             fragment: false,
+            source: Handle::default(),
         };
         if let Some(shape) = prebuilt
             && replace_shapes(&mut self.sim.world, &state, shape.as_ref(), false).is_ok()

@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use voxel_grid::{
-    Alone, Damage, Fracture, Grid, Group, Hole, Spread, VOXEL_SIZE_METERS, each_mut, gather,
+    Alone, Crush, Damage, Fracture, Grid, Group, Hole, Spread, VOXEL_SIZE_METERS, each_mut, gather,
 };
 use voxel_math::Transform;
 use voxel_physics::material::Material;
@@ -48,6 +48,9 @@ pub(crate) struct Job {
     /// The holes to carve out of the grid first, each with the pose of the
     /// body that owns the grid.
     pub(crate) carves: Vec<(Transform, Hole)>,
+    /// The crushes of the grid, worked out after the holes, each with the
+    /// pose of the body that owns the grid.
+    pub(crate) crushes: Vec<(Transform, Crush)>,
     /// The layer at or below which a group of cells is anchored.
     pub(crate) anchor_below: i32,
     /// Whether a group that reaches a vertical face of the grid is anchored.
@@ -141,11 +144,14 @@ impl Spread for Helpers {
     }
 }
 
-/// Carves the holes of a job and finds its fracture, with `spread` for the
-/// work that can be dealt out.
+/// Carves the holes of a job, crushes what its collisions pay for and finds
+/// its fracture, with `spread` for the work that can be dealt out.
 fn analyse(job: &mut Job, spread: &dyn Spread) -> Option<Fracture> {
     for (pose, hole) in &job.carves {
         job.damage.add_hole_on(&job.grid, pose, hole, spread);
+    }
+    for (pose, crush) in &job.crushes {
+        job.damage.add_crush(&job.grid, pose, crush);
     }
     Fracture::analyze_spread(
         &job.grid,

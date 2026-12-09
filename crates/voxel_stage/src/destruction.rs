@@ -31,6 +31,10 @@ const SIDE_BY_SIDE: usize = 8;
 /// date with.
 const COLLIDER_BOXES: usize = 64;
 
+/// Kilograms a debris body has to stop at a touching point, the impulse over
+/// the closing speed, for the impact to count although it is debris.
+const CAUGHT_KILOGRAMS: f32 = 100.0;
+
 /// The worker threads of the physics world, as what the destruction of a
 /// grid spreads its jobs over.
 struct Threads<'a>(voxel_physics::world::Workers<'a>);
@@ -496,7 +500,10 @@ impl BodiesHost for StageHost<'_> {
     /// impact of a debris body is left out: a crumb neither
     /// breaks what it strikes nor breaks further itself, so the rubble of a
     /// blast does not stress the building it rains on cell by cell, a
-    /// thousand impacts a step.
+    /// thousand impacts a step. A crumb that stops at least
+    /// [`CAUGHT_KILOGRAMS`], its impulse over its closing speed, is caught
+    /// under something heavy, and that impact is kept: the weight behind it
+    /// is what lands.
     fn impacts(&mut self, minimum_closing_speed: f32) -> Vec<Impact> {
         let world = &self.stage.sim.world;
         let debris = |shape: voxel_physics::shape::Ref| {
@@ -510,8 +517,8 @@ impl BodiesHost for StageHost<'_> {
             .iter()
             .filter(|impact| {
                 impact.closing_speed >= minimum_closing_speed
-                    && !debris(impact.shape_a)
-                    && !debris(impact.shape_b)
+                    && (impact.impulse >= CAUGHT_KILOGRAMS * impact.closing_speed
+                        || (!debris(impact.shape_a) && !debris(impact.shape_b)))
             })
             .map(|impact| Impact {
                 shape_a: shape_ref(impact.shape_a),
@@ -602,6 +609,7 @@ impl BodiesHost for StageHost<'_> {
         sim.splits.clear();
         sim.damages.clear();
         sim.carves.clear();
+        sim.crushes.clear();
         sim.fracture = None;
         sim.last_piece_grid = Handle::default();
     }
@@ -666,6 +674,33 @@ impl BodiesHost for StageHost<'_> {
         Ok(())
     }
 
+    /// Notes a crush of the grid of a stress field; the thread that works
+    /// the fractures out crushes the cells.
+    fn add_crush(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+        pose: &Transform,
+        crush: &voxel_scene::Crush,
+    ) -> Result<(), voxel_scene::Failure> {
+        self.field(slot, grid)?;
+        let noted = &mut self.stage.sim.crushes;
+        let slot = slot as usize;
+        if noted.len() <= slot {
+            noted.resize_with(slot + 1, Vec::new);
+        }
+        noted[slot].push((
+            *pose,
+            voxel_grid::Crush {
+                point: crush.point,
+                direction: crush.direction,
+                energy: crush.energy,
+                against: crush.against,
+            },
+        ));
+        Ok(())
+    }
+
     /// Hands the stress fields and the holes of the pass to the thread that
     /// works fractures out, each with a picture of its grid as it is now,
     /// which shares the voxels of the grid and costs nothing to take, and
@@ -678,6 +713,7 @@ impl BodiesHost for StageHost<'_> {
             .map(Some)
             .collect();
         let mut carves = std::mem::take(&mut stage.sim.carves);
+        let mut crushes = std::mem::take(&mut stage.sim.crushes);
         let world = &stage.sim.world;
         let jobs: Vec<Job> = wanted
             .iter()
@@ -711,6 +747,10 @@ impl BodiesHost for StageHost<'_> {
                     grid: entry.grid.clone(),
                     damage: damages.get_mut(slot)?.take()?,
                     carves: carves.get_mut(slot).map(std::mem::take).unwrap_or_default(),
+                    crushes: crushes
+                        .get_mut(slot)
+                        .map(std::mem::take)
+                        .unwrap_or_default(),
                     anchor_below: body.anchor_below,
                     anchor_sides: body.anchor_sides,
                     dynamic: body.kind == BodyKind::Dynamic,
@@ -791,6 +831,7 @@ impl BodiesHost for StageHost<'_> {
                 &Threads(sim.world.workers()),
             )
         };
+        let crushed = done.damage.crushed();
         let summary = found.as_ref().map(|fracture| Summary {
             failed_voxels: u32::try_from(fracture.failed_cells().len()).unwrap_or(u32::MAX),
             solid_count: u32::try_from(fracture.groups(voxel_grid::Group::Solid).len())
@@ -802,6 +843,8 @@ impl BodiesHost for StageHost<'_> {
                 .and_then(|index| i32::try_from(index).ok())
                 .unwrap_or(-1),
             failed_mass: fracture.failed_mass(),
+            crush_offered: crushed.offered,
+            crush_passed: crushed.passed,
         });
         sim.fracture = found;
         Ok(summary)
@@ -1004,6 +1047,7 @@ impl BodiesHost for StageHost<'_> {
                 anchor_sides: false,
                 collider_version: 0,
                 created_step: piece.created_step,
+                source: piece.source_body,
                 fragment: true,
             },
         );
@@ -1018,6 +1062,38 @@ impl BodiesHost for StageHost<'_> {
             grid,
             entity,
         })
+    }
+
+    /// Takes back part of the impulse two shapes stopped each other with:
+    /// each rigid body is sped up by the impulse over its mass, at most by
+    /// its share by mass of the limit.
+    fn carry_on(
+        &mut self,
+        first: &ShapeRef,
+        second: &ShapeRef,
+        normal: Vec3,
+        (impulse, limit): (f32, f32),
+    ) {
+        let world = &mut self.stage.sim.world;
+        let bodies = [first, second].map(|shape| {
+            (!shape.fixed.is_valid() && shape.rigid.is_valid())
+                .then(|| rigid_of(shape.rigid))
+                .filter(|&rigid| world.has_rigid_body(rigid))
+        });
+        let light = bodies
+            .map(|rigid| rigid.map_or(0.0, |rigid| world.rigid_body_mut(rigid).inverse_mass()));
+        let both = light[0] + light[1];
+        if both <= 0.0 || !impulse.is_finite() || impulse <= 0.0 || !limit.is_finite() {
+            return;
+        }
+        for (side, toward) in [(0, 1.0), (1, -1.0)] {
+            if let Some(rigid) = bodies[side] {
+                let speed = (impulse * light[side]).min(limit * (light[side] / both));
+                let body = world.rigid_body_mut(rigid);
+                let velocity = body.linear_velocity();
+                body.set_linear_velocity(velocity + normal * (toward * speed));
+            }
+        }
     }
 
     /// Keeps a split and logs it.
