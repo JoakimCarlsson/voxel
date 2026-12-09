@@ -16,6 +16,7 @@ use voxel_scene::{
 };
 use voxel_slot::Handle;
 
+use crate::analysis::{Analyst, Done};
 use crate::destruction::StageHost;
 use crate::error::StageError;
 use crate::handle_set::HandleSet;
@@ -68,8 +69,20 @@ pub(crate) struct Simulation {
     pub(crate) breaks: Vec<Break>,
     /// The stress fields of the pass in progress.
     pub(crate) damages: Vec<voxel_grid::Damage>,
+    /// The holes to carve out of the grid of each stress field of the pass
+    /// in progress, each with the pose of the body that owns the grid.
+    pub(crate) carves: Vec<Vec<(voxel_math::Transform, voxel_grid::Hole)>>,
     /// The fracture the pass in progress keeps.
     pub(crate) fracture: Option<Fracture>,
+    /// The thread that works out the fractures a pass starts, once a pass
+    /// has started one.
+    pub(crate) analyst: Option<Analyst>,
+    /// What the fractures of the pass collected last found, by stress field,
+    /// for those not yet asked for.
+    pub(crate) prepared: Vec<Option<Done>>,
+    /// The collision data the fracture the pass in progress keeps leaves
+    /// behind, for what was not handed to a grid yet.
+    pub(crate) colliders: crate::analysis::Colliders,
     /// Whether rigid bodies are drawn between their last two poses.
     pub(crate) interpolation: bool,
     /// Whether the render transforms hold interpolated poses.
@@ -110,7 +123,11 @@ impl Simulation {
             splits: Vec::new(),
             breaks: Vec::new(),
             damages: Vec::new(),
+            carves: Vec::new(),
             fracture: None,
+            analyst: None,
+            prepared: Vec::new(),
+            colliders: crate::analysis::Colliders::default(),
             interpolation: true,
             interpolation_applied: false,
             moving: Vec::new(),

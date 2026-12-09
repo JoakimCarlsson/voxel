@@ -73,6 +73,13 @@ pub(crate) struct IslandPlan {
 }
 
 impl IslandPlan {
+    /// Tells whether a solve whose largest group of bodies joined by
+    /// contacts holds at most `largest` contacts can be made of groups small
+    /// enough to batch; zero stands for a bound that is not known.
+    pub(crate) const fn may_fit(largest: usize) -> bool {
+        largest <= MAX_ISLAND_CONTACTS
+    }
+
     /// Partitions a large solve only when all its islands are small.
     pub(crate) fn build(
         &mut self,

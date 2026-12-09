@@ -100,6 +100,14 @@ then sleeping. Applied forces are cleared at the end. The results do not depend
 on `worker_threads`. A step visits awake bodies and awake contacts and whatever
 changed; islands that are asleep cost nothing.
 
+`workers(&self) -> Workers<'_>` lends the worker threads of the step out
+between steps. `Workers::each(count, job)` calls `job` once with every index
+below `count`, on the workers and the calling thread at once and in any
+order, and returns when every call has returned; a world without workers
+runs them on the calling thread. It panics when called from inside one of its
+own jobs. The scene builds the collision data of the pieces of a blast with
+it.
+
 ## `Settings`
 
 | Field | Default | Meaning |
@@ -120,7 +128,7 @@ changed; islands that are asleep cost nothing.
 | `contact_recycling_enabled: bool` | `true` | Skip the narrowphase for pairs that have barely moved and reuse the manifold, updating only the separation. |
 | `continuous_enabled: bool` | `true` | Sweep bodies that moved more than half their smallest half extent against static shapes after the solve, and put them back at the time of impact so they cannot tunnel. |
 | `simd_lanes: u32` | `0` | Solver vector width. `0` picks the widest the CPU supports, `4` forces the four-wide path, `8` asks for the eight-wide one, which falls back to four where AVX2 is missing, and `1` runs the scalar kernels. Every width gives the same results, so this only changes speed. Like `worker_threads` it is not stored in scene files. |
-| `worker_threads: u32` | `0` | Threads the step may use, counting the calling thread. `0` picks every hardware thread up to 8, and beyond that seven in ten of them, at least 8 and at most 16. `1` runs everything on the calling thread. Steps with few contacts stay on the calling thread. |
+| `worker_threads: u32` | `0` | Threads the step may use, counting the calling thread. `0` picks every hardware thread up to 8, and beyond that seven in ten of them, at least 8 and at most 16. `1` runs everything on the calling thread. A step with fewer than 256 awake bodies stays on the calling thread unless the step before it took half a millisecond or more, as a handful of large voxel chunks falling makes it. |
 
 | Method | Notes |
 | --- | --- |

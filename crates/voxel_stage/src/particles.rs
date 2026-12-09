@@ -2,7 +2,6 @@
 //! sub effects, the voxel collision of particles, and the conversion of effects
 //! and particles to what a frame reads.
 
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use voxel_assets::AssetLibrary;
@@ -103,6 +102,106 @@ const BLOCK_METERS: f32 = 3.2;
 /// instead of the blocks: a particle that moves that far in one step is rare.
 const MAX_CROSSED_BLOCKS: i64 = 512;
 
+/// Which grids reach into each block of the world: the blocks are dealt into
+/// buckets by a hash of their coordinates, and a bucket lists the grids that
+/// reach into any of its blocks, in the order the grids were added.
+struct Blocks {
+    /// Where the list of each bucket starts in `grids`, and one entry past
+    /// the last bucket where the last list ends.
+    starts: Vec<u32>,
+    /// The lists of the buckets, end to end.
+    grids: Vec<u32>,
+}
+
+impl Blocks {
+    /// The bucket of a block among `buckets` of them, a power of two.
+    fn bucket(block: [i32; 3], buckets: usize) -> usize {
+        let mixed = (block[0] as u32).wrapping_mul(0x9E37_79B1)
+            ^ (block[1] as u32).wrapping_mul(0x85EB_CA77)
+            ^ (block[2] as u32).wrapping_mul(0xC2B2_AE3D);
+        (mixed ^ (mixed >> 15)) as usize & (buckets - 1)
+    }
+
+    /// The blocks of the world a box reaches into, lowest and highest.
+    fn span(bounds: &Aabb) -> ([i32; 3], [i32; 3]) {
+        let block = GridCollider::block;
+        (
+            [
+                block(bounds.min.x),
+                block(bounds.min.y),
+                block(bounds.min.z),
+            ],
+            [
+                block(bounds.max.x),
+                block(bounds.max.y),
+                block(bounds.max.z),
+            ],
+        )
+    }
+
+    /// Calls `visit` with the bucket of every block `bounds` reaches into.
+    fn each_bucket(bounds: &Aabb, buckets: usize, mut visit: impl FnMut(usize)) {
+        let (low, high) = Self::span(bounds);
+        for z in low[2]..=high[2] {
+            for y in low[1]..=high[1] {
+                for x in low[0]..=high[0] {
+                    visit(Self::bucket([x, y, z], buckets));
+                }
+            }
+        }
+    }
+
+    /// The grids of the bucket `block` falls in: every grid that reaches
+    /// into the block is among them.
+    fn around(&self, block: [i32; 3]) -> &[u32] {
+        let bucket = Self::bucket(block, self.starts.len() - 1);
+        &self.grids[self.starts[bucket] as usize..self.starts[bucket + 1] as usize]
+    }
+
+    /// Sorts `entries` into buckets: the grids of each bucket are counted
+    /// first, so each list is written once into its place, in the order of
+    /// the entries. A grid that reaches into several blocks of one bucket is
+    /// listed there once.
+    fn new(entries: &[Entry<'_>]) -> Self {
+        let reached: usize = entries
+            .iter()
+            .map(|entry| {
+                let (low, high) = Self::span(&entry.bounds);
+                (0..3)
+                    .map(|axis| (high[axis] - low[axis] + 1).max(0) as usize)
+                    .product::<usize>()
+            })
+            .sum();
+        let buckets = reached.next_power_of_two().max(64);
+        let mut starts = vec![0_u32; buckets + 1];
+        let mut last = vec![u32::MAX; buckets];
+        for (index, entry) in entries.iter().enumerate() {
+            Self::each_bucket(&entry.bounds, buckets, |bucket| {
+                if last[bucket] != index as u32 {
+                    last[bucket] = index as u32;
+                    starts[bucket + 1] += 1;
+                }
+            });
+        }
+        for bucket in 0..buckets {
+            starts[bucket + 1] += starts[bucket];
+        }
+        let mut next = starts.clone();
+        let mut grids = vec![0_u32; starts[buckets] as usize];
+        last.fill(u32::MAX);
+        for (index, entry) in entries.iter().enumerate() {
+            Self::each_bucket(&entry.bounds, buckets, |bucket| {
+                if last[bucket] != index as u32 {
+                    last[bucket] = index as u32;
+                    grids[next[bucket] as usize] = index as u32;
+                    next[bucket] += 1;
+                }
+            });
+        }
+        Self { starts, grids }
+    }
+}
+
 /// Sweeps particles against voxel grids.
 #[derive(Default)]
 pub struct GridCollider<'a> {
@@ -110,7 +209,7 @@ pub struct GridCollider<'a> {
     entries: Vec<Entry<'a>>,
     /// The grids that reach into each block of the world, once a particle
     /// was swept.
-    blocks: OnceLock<HashMap<[i32; 3], Vec<u32>>>,
+    blocks: OnceLock<Blocks>,
 }
 
 /// The components of a vector by axis.
@@ -292,25 +391,11 @@ impl GridCollider<'_> {
         (value / BLOCK_METERS).floor() as i32
     }
 
-    /// Which grids reach into each block of the world, by the block's
-    /// coordinates, each list in the order the grids were added. Built the
-    /// first time a particle is swept, so a frame in which no particle
-    /// collides does not pay for it.
-    fn blocks(&self) -> &HashMap<[i32; 3], Vec<u32>> {
-        self.blocks.get_or_init(|| {
-            let mut blocks: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
-            for (index, entry) in self.entries.iter().enumerate() {
-                let (low, high) = (entry.bounds.min, entry.bounds.max);
-                for z in Self::block(low.z)..=Self::block(high.z) {
-                    for y in Self::block(low.y)..=Self::block(high.y) {
-                        for x in Self::block(low.x)..=Self::block(high.x) {
-                            blocks.entry([x, y, z]).or_default().push(index as u32);
-                        }
-                    }
-                }
-            }
-            blocks
-        })
+    /// Which grids reach into each block of the world. Built the first time
+    /// a particle is swept, so a frame in which no particle collides does
+    /// not pay for it.
+    fn blocks(&self) -> &Blocks {
+        self.blocks.get_or_init(|| Blocks::new(&self.entries))
     }
 
     /// Sweeps a segment against the grids of `candidates`, in their order.
@@ -339,10 +424,11 @@ impl ParticleCollider for GridCollider<'_> {
     /// Sweeps a point from one position to another and returns the nearest
     /// contact among the grids.
     ///
-    /// Only the grids that reach into the blocks of the world the segment
-    /// crosses are looked at, in the order they were added, so a sweep costs
-    /// the grids near the particle and not every grid of the scene, and finds
-    /// what a sweep against every grid finds.
+    /// Only the grids listed for the blocks of the world the segment crosses
+    /// are looked at, in the order they were added, so a sweep costs the
+    /// grids near the particle and not every grid of the scene, and finds
+    /// what a sweep against every grid finds: a grid listed for a block it
+    /// does not reach into is told apart by its bounds.
     fn sweep(&self, from: Vec3, to: Vec3) -> Option<ParticleContact> {
         let segment = Aabb::new(from.min(to), from.max(to));
         let blocks = self.blocks();
@@ -357,8 +443,7 @@ impl ParticleCollider for GridCollider<'_> {
             Self::block(segment.max.z),
         ];
         if low == high {
-            let candidates = blocks.get(&low)?;
-            return self.sweep_among(candidates, (from, to), &segment);
+            return self.sweep_among(blocks.around(low), (from, to), &segment);
         }
         let crossed = (high[0] - low[0] + 1) as i64
             * (high[1] - low[1] + 1) as i64
@@ -370,9 +455,7 @@ impl ParticleCollider for GridCollider<'_> {
             for z in low[2]..=high[2] {
                 for y in low[1]..=high[1] {
                     for x in low[0]..=high[0] {
-                        if let Some(list) = blocks.get(&[x, y, z]) {
-                            found.extend_from_slice(list);
-                        }
+                        found.extend_from_slice(blocks.around([x, y, z]));
                     }
                 }
             }

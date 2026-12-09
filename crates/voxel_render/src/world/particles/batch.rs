@@ -121,6 +121,10 @@ impl ParticleVolume {
     /// before: a puff that falls between cell centres would otherwise add
     /// nothing in one frame and all of its density to one cell in the next,
     /// and its shadow would blink as it drifts.
+    ///
+    /// The cells are taken a row at a time, and a cell of the row outside the
+    /// radius is added nothing instead of being skipped, so a row goes
+    /// through the processor several cells at once.
     fn splat(&mut self, position: Vec3, size: f32, strength: f32) {
         let radius = size * 0.5;
         if radius <= 0.0 || strength <= 0.0 {
@@ -142,20 +146,27 @@ impl ParticleVolume {
             )
         };
         let (x_range, y_range, z_range) = (bounds(0), bounds(1), bounds(2));
+        if x_range.1 < x_range.0 {
+            return;
+        }
         let inverse_reach_squared = 1.0 / (reach * reach);
+        let across = self.dims[0] as usize;
+        let up = self.dims[1] as usize;
         for z in z_range.0..=z_range.1 {
+            let dz = z as f32 - centre[2];
             for y in y_range.0..=y_range.1 {
-                for x in x_range.0..=x_range.1 {
-                    let dx = x as f32 - centre[0];
-                    let dy = y as f32 - centre[1];
-                    let dz = z as f32 - centre[2];
+                let dy = y as f32 - centre[1];
+                let row = across * (y as usize + up * z as usize);
+                let first = row + x_range.0 as usize;
+                let last = row + x_range.1 as usize;
+                let Some(cells) = self.density.get_mut(first..=last) else {
+                    continue;
+                };
+                for (offset, cell) in cells.iter_mut().enumerate() {
+                    let dx = (x_range.0 + offset as i32) as f32 - centre[0];
                     let falloff = 1.0 - (dx * dx + dy * dy + dz * dz) * inverse_reach_squared;
-                    if falloff <= 0.0 {
-                        continue;
-                    }
-                    let index = x as usize
-                        + self.dims[0] as usize * (y as usize + self.dims[1] as usize * z as usize);
-                    self.density[index] += strength * falloff * falloff;
+                    let added = strength * falloff * falloff;
+                    *cell += if falloff <= 0.0 { 0.0 } else { added };
                 }
             }
         }

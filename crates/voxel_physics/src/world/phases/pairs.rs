@@ -34,6 +34,9 @@ const QUERY_GRAIN: usize = 64;
 /// Awake contacts a thread claims at a time in the narrowphase.
 const COLLIDE_GRAIN: usize = 16;
 
+/// Awake bodies per block when their expected motions are read.
+const MOTION_GRAIN: usize = 512;
+
 /// Fraction of the finer feature of a pair, a cell or the thinnest side of a
 /// box, that the pair must close in a step before the narrowphase looks ahead
 /// to where the shapes meet; slower pairs sink in less than the cell
@@ -636,6 +639,15 @@ fn collide_contact(
     if shapes.shape_of(contact.shape_a).voxels.is_some()
         || shapes.shape_of(contact.shape_b).voxels.is_some()
     {
+        let cells = if inputs.defer_large {
+            overlap_cells(inputs, contact)
+        } else {
+            0.0
+        };
+        if cells > LARGE_PAIR_CELLS {
+            worker.large.push((cells.min(u32::MAX as f32) as u32, id));
+            return;
+        }
         collide_voxel_contact(inputs, contacts, id, contact, worker);
         return;
     }
@@ -659,18 +671,18 @@ fn collide_contact(
 }
 
 /// Cells of the overlap of the fat boxes of a voxel pair, of the finer
-/// grid, above which the pair is handed out on its own, before the others.
+/// grid, above which the pair is set aside and scanned after the others.
 const LARGE_PAIR_CELLS: f32 = 4096.0;
 
-/// Threads per large pair below which the large pairs are scanned one after
-/// the other, each with its rows split over the threads, and above which they
+/// Threads for each of the largest pairs that are scanned one after the
+/// other, each with its rows split over the threads; the other large pairs
 /// are handed out one to a thread.
 const LARGE_PAIRS_PER_THREAD: usize = 4;
 
-/// Tells whether the fat boxes of a pair that involves a voxel shape overlap
-/// by more than [`LARGE_PAIR_CELLS`] cells of its finer grid, too many for
+/// How many cells of its finer grid the fat boxes of a pair that involves a
+/// voxel shape overlap by. Over [`LARGE_PAIR_CELLS`] they are too many for
 /// one thread to scan while the others wait.
-fn is_large(inputs: &CollideInputs, contact: &Contact) -> bool {
+fn overlap_cells(inputs: &CollideInputs, contact: &Contact) -> f32 {
     let a = inputs.broad_phase.fat_aabb(contact.proxy_a);
     let b = inputs.broad_phase.fat_aabb(contact.proxy_b);
     let extent = (a.max.min(b.max) - a.min.max(b.min)).max(Vec3::ZERO);
@@ -679,7 +691,7 @@ fn is_large(inputs: &CollideInputs, contact: &Contact) -> bool {
         .filter_map(|&shape| inputs.shapes.shape_of(shape).voxels.as_ref())
         .map(|voxels| voxels.size())
         .fold(f32::MAX, f32::min);
-    extent.x * extent.y * extent.z > LARGE_PAIR_CELLS * cell * cell * cell
+    extent.x * extent.y * extent.z / (cell * cell * cell)
 }
 
 /// What the narrowphase reads, shared by all threads.
@@ -698,6 +710,9 @@ struct CollideInputs<'a> {
     recycling_enabled: bool,
     /// The pool the rows of cells of a large pair are split over.
     pool: Option<&'a Pool>,
+    /// Whether a large voxel pair is set aside in the worker instead of
+    /// being scanned.
+    defer_large: bool,
     /// How each rigid body slot moves in the step, as
     /// [`world::World::fill_body_motions`] found it.
     motions: &'a [(Vec3, f32)],
@@ -741,25 +756,39 @@ pub(crate) struct CollideWorker {
     /// Manifolds of the voxel pairs that need another contact created before
     /// they can be handed out.
     deferred: Vec<(u32, Clusters)>,
+    /// The large voxel pairs set aside for a pass of their own, each the
+    /// cells its fat boxes overlap by and the id of its contact.
+    large: Vec<(u32, u32)>,
 }
 
 impl world::World {
     /// Fills the expected motion of every rigid body slot for the coming
     /// step: the travel and angular speed times the step of each awake body,
     /// and nothing for the others, which do not move. A pair reads the two
-    /// entries of its bodies instead of the bodies themselves.
+    /// entries of its bodies instead of the bodies themselves. The awake
+    /// bodies are read in blocks, on the pool when there are at least two.
+    ///
+    /// Sound because the awake slots are distinct, so no two blocks write
+    /// the same entry.
     fn fill_body_motions(&mut self) {
         let dt = self.settings.fixed_step_seconds;
+        let gravity = self.settings.gravity;
         self.body_motions.clear();
         self.body_motions
             .resize(self.bodies.len(), (Vec3::ZERO, 0.0));
-        for &slot in &self.awake_bodies {
-            let body = self.rigid_bodies.at(self.bodies[slot as usize].handle);
-            self.body_motions[slot as usize] = (
-                self.step_travel(body),
-                body.angular_velocity().length() * dt,
-            );
-        }
+        let motions = shared::Slice::new(&mut self.body_motions);
+        let (awake, records, bodies) = (&self.awake_bodies, &self.bodies, &self.rigid_bodies);
+        let pool = world::step_pool(&self.task_pool, awake.len(), self.busy);
+        blocks::run_split(pool, awake.len(), MOTION_GRAIN, |range| {
+            for &slot in &awake[range] {
+                let body = bodies.at(records[slot as usize].handle);
+                let motion = (
+                    world::resolve::rigid_travel(body, gravity, dt),
+                    body.angular_velocity().length() * dt,
+                );
+                unsafe { *motions.get_mut(slot as usize) = motion };
+            }
+        });
     }
 }
 
@@ -816,15 +845,16 @@ impl world::World {
     /// changes it found.
     ///
     /// A voxel pair whose bounds overlap by many cells costs far more than the
-    /// rest. When there are few such pairs for the threads, they are scanned
-    /// first, one after the other, with the rows of cells of each split over
-    /// the threads. Otherwise they are handed out first, one to a thread, and
-    /// the other pairs after them in small blocks that the threads claim as
-    /// they go, so that the threads finish together instead of waiting on the
-    /// one that drew the costliest pair last. A contact is updated from its
-    /// own state alone, so the outcome does not depend on which thread took
-    /// it: the changes are sorted by id before they are applied, and the
-    /// manifolds that need a new contact are handed out in id order.
+    /// rest. The threads claim the pairs in small blocks as they go and set
+    /// such a pair aside when they meet one. The pairs set aside are then
+    /// scanned largest first: the largest few, one for every four threads,
+    /// one after the other with the rows of cells of each split over the
+    /// threads, so that no thread is left to scan a wall against a building
+    /// alone while the others wait, and the rest handed out one to a thread.
+    /// A contact is updated from its own state alone, so the outcome does
+    /// not depend on which thread took it or when: the changes are sorted by
+    /// id before they are applied, and the manifolds that need a new contact
+    /// are handed out in id order.
     ///
     /// Sound because the ids of the awake contacts are distinct, each is
     /// claimed by one thread, and each thread has its own worker.
@@ -840,7 +870,7 @@ impl world::World {
             rigid_bodies: &self.rigid_bodies,
             static_bodies: &self.static_bodies,
         };
-        let pool = world::step_pool(&self.task_pool, self.awake_bodies.len());
+        let pool = world::step_pool(&self.task_pool, self.awake_bodies.len(), self.busy);
         let inputs = CollideInputs {
             shapes: &shapes,
             broad_phase: &self.broad_phase,
@@ -850,47 +880,56 @@ impl world::World {
             dt: self.settings.fixed_step_seconds,
             motions: &self.body_motions,
             pool: None,
+            defer_large: pool.is_some(),
         };
         let contacts = shared::Slice::new(&mut self.contacts.contacts);
-        let mut large = std::mem::take(&mut self.collide_large);
-        large.clear();
-        if pool.is_some() {
-            ids.retain(|&id| {
-                let contact = unsafe { contacts.get(id as usize) };
-                let costly = is_large(&inputs, contact);
-                if costly {
-                    large.push(id);
-                }
-                !costly
-            });
-        }
-        let threads = pool.map_or(1, |pool| pool.thread_count() as usize);
-        if large.len() * LARGE_PAIRS_PER_THREAD <= threads {
-            let split = CollideInputs { pool, ..inputs };
-            for &id in &large {
-                let contact = unsafe { contacts.get_mut(id as usize) };
-                collide_contact(&split, &contacts, id, contact, &mut workers[0]);
-            }
-            large.clear();
-        }
-        let units = large.len() + ids.len().div_ceil(COLLIDE_GRAIN);
         blocks::run_with_state(
             pool,
-            units,
+            ids.len().div_ceil(COLLIDE_GRAIN),
             1,
             &mut workers,
             |worker: &mut CollideWorker, range| {
                 for unit in range {
-                    let block = if unit < large.len() {
-                        &large[unit..=unit]
-                    } else {
-                        let start = (unit - large.len()) * COLLIDE_GRAIN;
-                        &ids[start..ids.len().min(start + COLLIDE_GRAIN)]
-                    };
-                    for &id in block {
+                    let start = unit * COLLIDE_GRAIN;
+                    for &id in &ids[start..ids.len().min(start + COLLIDE_GRAIN)] {
                         let contact = unsafe { contacts.get_mut(id as usize) };
                         collide_contact(&inputs, &contacts, id, contact, worker);
                     }
+                }
+            },
+        );
+        let mut large = std::mem::take(&mut self.collide_large);
+        large.clear();
+        for worker in &mut workers {
+            large.append(&mut worker.large);
+        }
+        large.sort_unstable_by_key(|&(cells, id)| (std::cmp::Reverse(cells), id));
+        let threads = pool.map_or(1, |pool| pool.thread_count() as usize);
+        let (split_pairs, whole_pairs) =
+            large.split_at((threads / LARGE_PAIRS_PER_THREAD).min(large.len()));
+        let split = CollideInputs {
+            pool,
+            defer_large: false,
+            ..inputs
+        };
+        for &(_, id) in split_pairs {
+            let contact = unsafe { contacts.get_mut(id as usize) };
+            collide_contact(&split, &contacts, id, contact, &mut workers[0]);
+        }
+        let whole = CollideInputs {
+            defer_large: false,
+            ..inputs
+        };
+        blocks::run_with_state(
+            pool,
+            whole_pairs.len(),
+            1,
+            &mut workers,
+            |worker: &mut CollideWorker, range| {
+                for unit in range {
+                    let (_, id) = whole_pairs[unit];
+                    let contact = unsafe { contacts.get_mut(id as usize) };
+                    collide_contact(&whole, &contacts, id, contact, worker);
                 }
             },
         );
@@ -902,10 +941,16 @@ impl world::World {
             self.changed_ids.append(&mut worker.changes);
             deferred.append(&mut worker.deferred);
         }
-        deferred.sort_unstable_by_key(|&(id, _)| id);
-        for (id, clusters) in deferred.drain(..) {
-            self.distribute_clusters(id, &clusters);
+        let mut order: Vec<(u32, u32)> = deferred
+            .iter()
+            .enumerate()
+            .map(|(place, &(id, _))| (id, place as u32))
+            .collect();
+        order.sort_unstable();
+        for &(id, place) in &order {
+            self.distribute_clusters(id, &deferred[place as usize].1);
         }
+        deferred.clear();
         self.collide_deferred = deferred;
         self.collide_workers = workers;
         self.collide_ids = ids;

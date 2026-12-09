@@ -129,10 +129,28 @@ smoke from two emitters crowds the same room rather than passing through itself.
 
 Collision and stirring cost what is near a particle, not the scene. The grids
 are sorted into blocks of 3.2 m the first time a particle is swept in a step,
-and a sweep looks at the grids of the blocks its segment crosses; the movers
-that stir gas are sorted into blocks of 4 m by how far they reach. Both find
-what trying every grid and every mover in turn finds, so smoke, sparks and
-embers can collide in a scene of thousands of pieces of debris.
+into one table of buckets the blocks are hashed into, counted and then filled,
+so sorting thousands of grids allocates three lists; a sweep looks at the
+grids listed for the blocks its segment crosses and tells the ones that do not
+reach it by their bounds. The movers that stir gas are sorted into blocks of
+4 m by how far they reach, laid out over the space the gas bodies are in and
+two blocks around it; a mover that reaches none of them, a fragment far from
+any smoke, is left out. Both find what trying every grid and every mover in
+turn finds, so smoke, sparks and embers can collide in a scene of thousands of
+pieces of debris. The crumbs themselves, the bodies the physics flags as
+debris, are left out of both: thousands of them are in the air after a blast,
+each a few cells across, and neither what one does to a puff of smoke nor a
+spark that lands on one is seen (`Stage::particle_movers`).
+
+A body's pressure and its stirring depend on the gas and the movers as they
+stood before the step and on nothing another body gets, so from 384 gas
+bodies on the solver spreads both passes over up to eight threads, blocks of 32
+bodies handed out as threads come free, and ends bit for bit where it ends on
+one. The threads are a `voxel_tasks::Pool` the solver starts the first time it
+has that many bodies and keeps, so a step wakes them instead of starting them.
+The pressure pass reads the bodies from lists sorted by hash cell, one
+list per number, eight bodies at a time, and adds up what each gives in the
+order the bodies were gathered.
 
 Moving voxel bodies stir gas. `Scene::advance_particles` hands each active body
 moving faster than 0.05 m/s to the simulation as a `ParticleMover`, an oriented

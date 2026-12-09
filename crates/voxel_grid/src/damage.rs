@@ -14,6 +14,7 @@ use voxel_math::{Transform, Vec3, select_max, select_min};
 use crate::bands::{material_hardness, material_type};
 use crate::fracture::CellBits;
 use crate::grid::{Coord, Grid, VOXEL_SIZE_METERS};
+use crate::spread::{Alone, Spread, gather};
 
 /// Metres from the edge of what breaks within which a cell is pulverised
 /// instead of coming away as debris.
@@ -610,6 +611,12 @@ impl Damage {
         self.peak += select_max(peak, 0.0);
     }
 
+    /// Carves one hole out of the solid cells it reaches, on the calling
+    /// thread. See [`Damage::add_hole_on`].
+    pub fn add_hole(&mut self, grid: &Grid, body: &Transform, hole: &Hole) {
+        self.add_hole_on(grid, body, hole, &Alone);
+    }
+
     /// Carves one hole out of the solid cells it reaches.
     ///
     /// `body` is the pose of the body that owns the grid. A cell is removed
@@ -618,22 +625,101 @@ impl Damage {
     /// A removed cell within [`RIM_METERS`] of the edge of any of the three
     /// radii is pulverised and the rest come away as debris. A cell an
     /// earlier hole of the step removed is left as that hole had it.
-    pub fn add_hole(&mut self, grid: &Grid, body: &Transform, hole: &Hole) {
+    ///
+    /// A hole that reaches at least [`SPREAD_HOLE_CELLS`] cells has its
+    /// layers looked through as jobs of `spread`; what is listed is the same
+    /// either way.
+    pub fn add_hole_on(&mut self, grid: &Grid, body: &Transform, hole: &Hole, spread: &dyn Spread) {
         let radii = hole.radii();
-        let [soft, medium, hard] = radii;
-        if soft <= 0.0 {
+        if radii[0] <= 0.0 {
             return;
         }
         let local = body.basis.transposed().apply(hole.point - body.origin);
-        let size = VOXEL_SIZE_METERS;
         let dims = grid.dims();
-        let reach = soft * (1.0 + WOBBLE) + size;
+        let reach = radii[0] * (1.0 + WOBBLE) + VOXEL_SIZE_METERS;
         let (min_x, max_x) = span(local.x, reach, dims.x);
         let (min_y, max_y) = span(local.y, reach, dims.y);
         let (min_z, max_z) = span(local.z, reach, dims.z);
-        if min_x > max_x {
+        if min_x > max_x || min_y > max_y || min_z > max_z {
             return;
         }
+        let ball = Ball {
+            grid,
+            local,
+            radii,
+            rows: (min_y, max_y),
+            along: (min_x, max_x),
+        };
+        let layers = (max_z - min_z + 1) as usize;
+        let reached = layers * (max_y - min_y + 1) as usize * (max_x - min_x + 1) as usize;
+        let before = self.carved.len();
+        if reached < SPREAD_HOLE_CELLS {
+            let mut found = Vec::new();
+            for z in min_z..=max_z {
+                ball.carve_layer(z, &mut found);
+            }
+            self.take(grid, &found);
+        } else {
+            let slabs = gather(spread, layers.div_ceil(SLAB_LAYERS), |slab| {
+                let first = min_z + (slab * SLAB_LAYERS) as i32;
+                let mut found = Vec::new();
+                for z in first..=max_z.min(first + SLAB_LAYERS as i32 - 1) {
+                    ball.carve_layer(z, &mut found);
+                }
+                found
+            });
+            for found in &slabs {
+                self.take(grid, found);
+            }
+        }
+        if self.carved.len() > before {
+            self.holes += 1;
+        }
+    }
+
+    /// Lists the cells of `found`, which a hole removes, except those an
+    /// earlier hole has listed.
+    fn take(&mut self, grid: &Grid, found: &[(u32, Carved)]) {
+        for &(key, carved) in found {
+            let index = grid.index_of(cell(key));
+            if !self.taken.holds(index) {
+                self.taken.set(index);
+                self.carved.push((key, carved));
+            }
+        }
+    }
+}
+
+/// Cells a hole reaches from which its layers are looked through as
+/// separate jobs: a smaller hole is carved before the jobs have started.
+const SPREAD_HOLE_CELLS: usize = 1 << 15;
+
+/// Layers of a hole one job looks through.
+const SLAB_LAYERS: usize = 4;
+
+/// A hole in the frame of the grid it is carved out of.
+struct Ball<'a> {
+    /// The grid.
+    grid: &'a Grid,
+    /// The middle of the hole in the frame of the grid, in metres.
+    local: Vec3,
+    /// The radii of the three classes of materials, softest first.
+    radii: [f32; 3],
+    /// The first and last row the hole reaches.
+    rows: (i32, i32),
+    /// The first and last cell along x the hole reaches.
+    along: (i32, i32),
+}
+
+impl Ball<'_> {
+    /// Appends to `found` the cells of the layer `z` the hole removes, by
+    /// key in grid order, with what becomes of each.
+    fn carve_layer(&self, z: i32, found: &mut Vec<(u32, Carved)>) {
+        let [soft, medium, hard] = self.radii;
+        let radii = self.radii;
+        let (grid, local) = (self.grid, self.local);
+        let size = VOXEL_SIZE_METERS;
+        let (min_x, max_x) = self.along;
         let in_rim =
             |distance: f32, radius: f32| distance < radius && distance > radius - RIM_METERS;
         let palette = grid.palette();
@@ -648,75 +734,60 @@ impl Damage {
         };
         let mut cached: (u8, f32) = (0, 0.0);
         let furthest = (soft * (1.0 + WOBBLE) + 0.015) / size;
-        let before = self.carved.len();
-
         let cells = grid.cells();
-
-        for z in min_z..=max_z {
-            let across = (z as f32 + 0.5) - local.z / size;
-            for y in min_y..=max_y {
-                let up = (y as f32 + 0.5) - local.y / size;
-                let left = furthest * furthest - (across * across + up * up);
-                if left < 0.0 {
+        let across = (z as f32 + 0.5) - local.z / size;
+        for y in self.rows.0..=self.rows.1 {
+            let up = (y as f32 + 0.5) - local.y / size;
+            let left = furthest * furthest - (across * across + up * up);
+            if left < 0.0 {
+                continue;
+            }
+            let half = left.sqrt() + 1.0;
+            let middle = local.x / size;
+            let first = min_x.max((middle - half) as i32);
+            let last = max_x.min((middle + half) as i32);
+            if first > last {
+                continue;
+            }
+            let start = grid.index_of(Coord {
+                x: first as u32,
+                y: y as u32,
+                z: z as u32,
+            });
+            let Some(row) = cells.get(start..=start + (last - first) as usize) else {
+                continue;
+            };
+            for (x, &material) in (first..).zip(row) {
+                if material == 0 {
                     continue;
                 }
-                let half = left.sqrt() + 1.0;
-                let middle = local.x / size;
-                let first = min_x.max((middle - half) as i32);
-                let last = max_x.min((middle + half) as i32);
-                if first > last {
+                let limit = if cached.0 == material {
+                    cached.1
+                } else {
+                    cached = (material, limit_of(material));
+                    cached.1
+                };
+                if limit <= 0.0 {
                     continue;
                 }
-                let start = grid.index_of(Coord {
-                    x: first as u32,
+                let center = Vec3::new(
+                    (x as f32 + 0.5) * size,
+                    (y as f32 + 0.5) * size,
+                    (z as f32 + 0.5) * size,
+                );
+                let distance = ragged_distance((center - local) / size);
+                if distance >= limit {
+                    continue;
+                }
+                let dust =
+                    in_rim(distance, soft) || in_rim(distance, medium) || in_rim(distance, hard);
+                let coord = Coord {
+                    x: x as u32,
                     y: y as u32,
                     z: z as u32,
-                });
-                let Some(row) = cells.get(start..=start + (last - first) as usize) else {
-                    continue;
                 };
-                for (x, &material) in (first..).zip(row) {
-                    if material == 0 {
-                        continue;
-                    }
-                    let limit = if cached.0 == material {
-                        cached.1
-                    } else {
-                        cached = (material, limit_of(material));
-                        cached.1
-                    };
-                    if limit <= 0.0 {
-                        continue;
-                    }
-                    let center = Vec3::new(
-                        (x as f32 + 0.5) * size,
-                        (y as f32 + 0.5) * size,
-                        (z as f32 + 0.5) * size,
-                    );
-                    let distance = ragged_distance((center - local) / size);
-                    if distance >= limit {
-                        continue;
-                    }
-                    let dust = in_rim(distance, soft)
-                        || in_rim(distance, medium)
-                        || in_rim(distance, hard);
-                    let coord = Coord {
-                        x: x as u32,
-                        y: y as u32,
-                        z: z as u32,
-                    };
-                    let index = grid.index_of(coord);
-                    if self.taken.holds(index) {
-                        continue;
-                    }
-                    self.taken.set(index);
-                    self.carved
-                        .push((key(coord), if dust { Carved::Dust } else { Carved::Debris }));
-                }
+                found.push((key(coord), if dust { Carved::Dust } else { Carved::Debris }));
             }
-        }
-        if self.carved.len() > before {
-            self.holes += 1;
         }
     }
 }

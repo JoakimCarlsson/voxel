@@ -138,7 +138,11 @@ impl EditLog {
 }
 
 /// Most boxes one clearing of a grid is told apart into.
-const CLEARED_BOXES: usize = 64;
+const CLEARED_BOXES: usize = 128;
+
+/// Rows and layers along a side of the tiles the boxes of a clearing are
+/// kept within, as a power of two.
+const CLEARED_TILE_SHIFT: u32 = 4;
 
 /// Whether two boxes overlap or lie within a cell of each other on every
 /// axis.
@@ -158,17 +162,14 @@ const fn cells_of(cells: CellBox) -> u64 {
         * (cells.max.z - cells.min.z + 1) as u64
 }
 
-/// Adds a box of cleared cells to the boxes of a clearing: to one it
+/// Adds a box to boxes of which there are to be at most `most`: to one it
 /// overlaps or adjoins, else as a box of its own while there are fewer than
-/// [`CLEARED_BOXES`], else to the one that grows least by it. Holes punched
-/// far apart in one grid then stay boxes of their own rather than one box
-/// around them all, and what is derived from the cells is redone around each
-/// hole and not across the grid between them.
-fn absorb(boxes: &mut Vec<CellBox>, cells: CellBox) {
+/// `most`, else to the one that grows least by it.
+fn absorb(boxes: &mut Vec<CellBox>, cells: CellBox, most: usize) {
     let found = boxes.iter().position(|held| near(*held, cells));
     match found {
         Some(index) => boxes[index] = united(boxes[index], cells),
-        None if boxes.len() < CLEARED_BOXES => boxes.push(cells),
+        None if boxes.len() < most => boxes.push(cells),
         None => {
             let nearest = boxes
                 .iter_mut()
@@ -176,6 +177,80 @@ fn absorb(boxes: &mut Vec<CellBox>, cells: CellBox) {
             if let Some(held) = nearest {
                 *held = united(*held, cells);
             }
+        }
+    }
+}
+
+/// Boxes that between them hold every cell of `boxes`, at most `most` of
+/// them: each box, in order, joins one it overlaps or adjoins, else stays a
+/// box of its own while there are fewer than `most`, else joins the one
+/// that grows least by it. For what costs a box more than it costs a cell,
+/// as waking what rests near each changed box of a body does.
+pub fn fewer_boxes(boxes: &[CellBox], most: usize) -> Vec<CellBox> {
+    if boxes.len() <= most {
+        return boxes.to_vec();
+    }
+    let mut fewer = Vec::with_capacity(most);
+    for cells in boxes {
+        absorb(&mut fewer, *cells, most.max(1));
+    }
+    fewer
+}
+
+/// The boxes of the cells one clearing of a grid cleared, as they are found
+/// row by row.
+///
+/// A box holds cleared cells that overlap or adjoin each other and lie in
+/// one tile of [`CLEARED_TILE_SHIFT`] rows by as many layers. A hole, a
+/// crack or a piece that came away is then boxed close to its shape, tile
+/// by tile, and not by the one box around all of it, most of which nothing
+/// changed in: what is derived from the cells is redone where they changed
+/// and not across the grid between the corners of the change.
+struct Cleared {
+    /// The boxes, in the order their first cells were cleared.
+    boxes: Vec<CellBox>,
+    /// The boxes that began in each tile, by tile.
+    tiles: Vec<Vec<u32>>,
+    /// Tiles along y.
+    across: usize,
+}
+
+impl Cleared {
+    /// No boxes, for a grid of `dims`.
+    fn new(dims: Dims) -> Self {
+        let across = (dims.y >> CLEARED_TILE_SHIFT) as usize + 1;
+        let up = (dims.z >> CLEARED_TILE_SHIFT) as usize + 1;
+        Self {
+            boxes: Vec::new(),
+            tiles: vec![Vec::new(); across * up],
+            across,
+        }
+    }
+
+    /// Adds the cleared cells of one row, `cells`: to a box of its tile it
+    /// overlaps or adjoins, else as a box of its own while there are fewer
+    /// than [`CLEARED_BOXES`], else to the box that grows least by it.
+    fn absorb(&mut self, cells: CellBox) {
+        let tile = (cells.min.y >> CLEARED_TILE_SHIFT) as usize
+            + self.across * (cells.min.z >> CLEARED_TILE_SHIFT) as usize;
+        let Some(members) = self.tiles.get_mut(tile) else {
+            return;
+        };
+        let boxes = &mut self.boxes;
+        let found = members
+            .iter()
+            .map(|&index| index as usize)
+            .find(|&index| boxes.get(index).is_some_and(|held| near(*held, cells)));
+        if let Some(index) = found {
+            boxes[index] = united(boxes[index], cells);
+        } else if boxes.len() < CLEARED_BOXES {
+            members.push(boxes.len() as u32);
+            boxes.push(cells);
+        } else if let Some(held) = boxes
+            .iter_mut()
+            .min_by_key(|held| cells_of(united(**held, cells)) - cells_of(**held))
+        {
+            *held = united(*held, cells);
         }
     }
 }
@@ -272,11 +347,26 @@ impl Present {
     }
 }
 
+/// The coordinate of a linear index in a grid of `dims`.
+const fn coord_in(dims: Dims, index: usize) -> Coord {
+    let width = dims.x as usize;
+    let height = dims.y as usize;
+    Coord {
+        x: (index % width) as u32,
+        y: (index / width % height) as u32,
+        z: (index / width / height) as u32,
+    }
+}
+
 /// A dense grid of palette-indexed voxels with a pose and a versioned palette.
 ///
 /// The palette is shared until it is written: a clone of a grid and the
 /// pieces a fracture cuts from it hold the palette of their source, and the
-/// first palette write of any of them copies it for that grid alone.
+/// first palette write of any of them copies it for that grid alone. The
+/// voxels of a clone are shared the same way, so cloning a grid of millions
+/// of voxels costs nothing until one of the two is written, which copies
+/// them for the one written: a clone is a picture of the grid as it was,
+/// which another thread may read while the grid goes on being used.
 #[derive(Clone, Debug)]
 pub struct Grid {
     /// The extent.
@@ -284,7 +374,7 @@ pub struct Grid {
     /// The pose.
     transform: Transform,
     /// Every voxel, x fastest, then y, then z.
-    cells: Vec<u8>,
+    cells: Arc<Vec<u8>>,
     /// The palette, always [`PALETTE_SIZE`] entries.
     palette: Arc<Vec<Material>>,
     /// Bumped by every voxel or palette write.
@@ -319,7 +409,7 @@ impl Grid {
         Ok(Self {
             dims,
             transform: Transform::new(Basis::IDENTITY, origin),
-            cells: vec![0; dims.volume()],
+            cells: Arc::new(vec![0; dims.volume()]),
             palette: Arc::new(palette.to_vec()),
             version: 1,
             palette_version: 1,
@@ -358,7 +448,7 @@ impl Grid {
         Ok(Self {
             dims,
             transform: Transform::new(Basis::IDENTITY, origin),
-            cells,
+            cells: Arc::new(cells),
             palette: Arc::new(palette.to_vec()),
             version: 1,
             palette_version: 1,
@@ -383,7 +473,7 @@ impl Grid {
         Ok(Self {
             dims,
             transform: Transform::new(Basis::IDENTITY, origin),
-            cells: vec![0; dims.volume()],
+            cells: Arc::new(vec![0; dims.volume()]),
             palette: Arc::clone(&source.palette),
             version: 1,
             palette_version: source.palette_version,
@@ -426,13 +516,7 @@ impl Grid {
 
     /// The coordinate of a linear index.
     pub const fn coord_of(&self, index: usize) -> Coord {
-        let width = self.dims.x as usize;
-        let height = self.dims.y as usize;
-        Coord {
-            x: (index % width) as u32,
-            y: (index / width % height) as u32,
-            z: (index / width / height) as u32,
-        }
+        coord_in(self.dims, index)
     }
 
     /// The material at a coordinate.
@@ -460,8 +544,7 @@ impl Grid {
             return Err(Error::CoordinateOutsideGrid);
         }
         let index = self.index_of(coord);
-        let cell = self
-            .cells
+        let cell = Arc::make_mut(&mut self.cells)
             .get_mut(index)
             .ok_or(Error::CoordinateOutsideGrid)?;
         *cell = material;
@@ -491,11 +574,13 @@ impl Grid {
         if max.x < min.x || max.y < min.y || max.z < min.z {
             return Err(Error::BoxInverted);
         }
+        let (width, height) = (self.dims.x as usize, self.dims.y as usize);
+        let length = (max.x - min.x) as usize + 1;
+        let voxels = Arc::make_mut(&mut self.cells);
         for z in min.z..=max.z {
             for y in min.y..=max.y {
-                let row = self.index_of(Coord { x: min.x, y, z });
-                let length = (max.x - min.x) as usize + 1;
-                if let Some(cells) = self.cells.get_mut(row..row + length) {
+                let row = min.x as usize + width * (y as usize + height * z as usize);
+                if let Some(cells) = voxels.get_mut(row..row + length) {
                     cells.fill(material);
                 }
             }
@@ -515,7 +600,10 @@ impl Grid {
         if cells.len() != self.cells.len() {
             return Err(Error::CellCountMismatch);
         }
-        self.cells.copy_from_slice(cells);
+        match Arc::get_mut(&mut self.cells) {
+            Some(own) => own.copy_from_slice(cells),
+            None => self.cells = Arc::new(cells.to_vec()),
+        }
         self.present = Present::of(cells);
         self.version += 1;
         self.edits.cut(self.version);
@@ -526,10 +614,12 @@ impl Grid {
     /// was cleared.
     pub fn retain_cells(&mut self, mut keep: impl FnMut(usize) -> bool) {
         let mut cleared: Option<CellBox> = None;
-        for index in 0..self.cells.len() {
-            if self.cells[index] != 0 && !keep(index) {
-                self.cells[index] = 0;
-                let coord = self.coord_of(index);
+        let dims = self.dims;
+        let voxels = Arc::make_mut(&mut self.cells);
+        for (index, voxel) in voxels.iter_mut().enumerate() {
+            if *voxel != 0 && !keep(index) {
+                *voxel = 0;
+                let coord = coord_in(dims, index);
                 let cell = CellBox {
                     min: coord,
                     max: coord,
@@ -639,37 +729,32 @@ impl Grid {
             y: max.y - min.y + 1,
             z: max.z - min.z + 1,
         };
-        let mut piece = Self {
-            dims,
-            transform: Transform::IDENTITY,
-            cells: vec![0; dims.volume()],
-            palette: Arc::clone(&self.palette),
-            version: 1,
-            palette_version: self.palette_version,
-            transform_version: 1,
-            edits: EditLog::starting_at(2),
-            connected_at: 0,
-            present: Present::default(),
-        };
+        let width = dims.x as usize;
+        let height = dims.y as usize;
+        let mut voxels = vec![0; dims.volume()];
         for run in runs {
             let coord = self.coord_of(run.start);
-            let local = Coord {
-                x: coord.x - min.x,
-                y: coord.y - min.y,
-                z: coord.z - min.z,
-            };
-            let target = piece.index_of(local);
+            let target = (coord.x - min.x) as usize
+                + width * ((coord.y - min.y) as usize + height * (coord.z - min.z) as usize);
             if let (Some(cells), Some(source)) = (
-                piece.cells.get_mut(target..target + run.len),
+                voxels.get_mut(target..target + run.len),
                 self.cells.get(run.start..run.start + run.len),
             ) {
                 cells.copy_from_slice(source);
             }
         }
-        piece.present = Present::of(&piece.cells);
-        piece.version += 1;
-        piece.connected_at = piece.version;
-        piece
+        Self {
+            dims,
+            transform: Transform::IDENTITY,
+            present: Present::of(&voxels),
+            cells: Arc::new(voxels),
+            palette: Arc::clone(&self.palette),
+            version: 2,
+            palette_version: self.palette_version,
+            transform_version: 1,
+            edits: EditLog::starting_at(2),
+            connected_at: 2,
+        }
     }
 
     /// Whether every voxel of the grid is known to be joined to every other
@@ -689,25 +774,26 @@ impl Grid {
     /// Clears the voxels of `runs` and bumps the version when one was
     /// cleared.
     pub(crate) fn clear_runs(&mut self, runs: &[Run]) {
-        let mut cleared: Vec<CellBox> = Vec::new();
+        let dims = self.dims;
+        let mut cleared = Cleared::new(dims);
+        let voxels = Arc::make_mut(&mut self.cells);
         for run in runs {
-            let Some(cells) = self.cells.get_mut(run.start..run.start + run.len) else {
+            let Some(cells) = voxels.get_mut(run.start..run.start + run.len) else {
                 continue;
             };
             if first_solid(cells).is_none() {
                 continue;
             }
             cells.fill(0);
-            let span = CellBox {
-                min: self.coord_of(run.start),
-                max: self.coord_of(run.start + run.len - 1),
-            };
-            absorb(&mut cleared, span);
+            cleared.absorb(CellBox {
+                min: coord_in(dims, run.start),
+                max: coord_in(dims, run.start + run.len - 1),
+            });
         }
-        if !cleared.is_empty() {
+        if !cleared.boxes.is_empty() {
             self.version += 1;
         }
-        for cells in cleared {
+        for cells in cleared.boxes {
             self.edits.record(self.version, cells);
         }
     }

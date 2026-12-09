@@ -149,10 +149,10 @@ fn ambient_share(
         var reach = 0.0;
         if dot(direction, face) > 0.0 {
             let steps_before = trace_steps;
-            var hit: Hit;
+            var t_hit: f32;
             reach = 1.0;
-            if world_trace_closest(origin, direction, frame.ao_distance, &hit) {
-                reach = saturate(hit.t / frame.ao_distance);
+            if world_trace_first(origin, direction, frame.ao_distance, &t_hit) {
+                reach = saturate(t_hit / frame.ao_distance);
             }
             (*counts).z += 1u;
             (*counts).w += trace_steps - steps_before;

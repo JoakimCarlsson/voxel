@@ -33,6 +33,14 @@ const SPIN_MASS_LIMIT: f32 = 1000.0;
 /// bulges.
 const HOLE_BULGE: f32 = 1.3;
 
+/// Passes between the one that starts a fracture and the one that applies
+/// it: the steps the host has to work the fracture out in without anything
+/// waiting for it.
+const LATENCY: u64 = 3;
+
+/// The most hits held for the bodies whose fractures are being worked out.
+const HELD_LIMIT: usize = 8 * IMPACT_LIMIT;
+
 /// The destruction settings of a scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
@@ -115,6 +123,30 @@ pub struct Hole {
     pub medium_radius: f32,
     /// Metres within which the hard class is removed as well.
     pub hard_radius: f32,
+}
+
+/// One hole to carve out of one grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Carve {
+    /// The index of the stress field of the grid.
+    pub slot: u32,
+    /// The grid.
+    pub grid: Handle,
+    /// The pose of the body that owns the grid.
+    pub pose: Transform,
+    /// The index of the hole among the holes of the pass.
+    pub hole: u32,
+}
+
+/// One fracture a pass is going to ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Analysis {
+    /// The index of the stress field.
+    pub slot: u32,
+    /// The body as it is when the fracture is asked for: its grid, its
+    /// anchors, how it is simulated, its physics body and the version of the
+    /// grid its colliders were built from.
+    pub body: Body,
 }
 
 /// How an impact spreads over a grid.
@@ -282,8 +314,9 @@ struct PieceSpec {
     anchor_below: i32,
 }
 
-/// The stress and impulse a body gathered during a pass.
-struct Damage {
+/// The stress and impulse a body gathered during a pass, kept until a later
+/// pass applies the fracture that was started for it.
+pub(super) struct Damage {
     /// The body.
     body: Handle,
     /// The index of its stress field.
@@ -294,8 +327,30 @@ struct Damage {
     closing_speed: f32,
 }
 
+/// The fractures one pass started, which a later pass applies.
+pub(super) struct Flight {
+    /// The physics step whose pass applies the fractures.
+    due: u64,
+    /// The damage of the bodies the fractures were started for, in index
+    /// order.
+    damages: Vec<Damage>,
+}
+
+/// A hit on a body whose fracture was being worked out, kept for a later
+/// pass.
+pub(super) struct HeldHit {
+    /// The body.
+    body: Handle,
+    /// Where and how hard it was hit, the point and the direction in the
+    /// space of the body.
+    hit: Hit,
+    /// The impulse of the hit.
+    impulse: f32,
+}
+
 /// Where and how hard one body is hit.
-struct Hit {
+#[derive(Clone, Copy)]
+pub(super) struct Hit {
     /// The point in world space.
     world: Vec3,
     /// The direction the impulse acts along.
@@ -353,24 +408,43 @@ fn settled(bodies: &Bodies, handle: Handle) -> bool {
             .is_none_or(|body| bodies.physics_step - body.created_step >= SETTLE_STEPS)
 }
 
-/// The damage of a body in a pass, made when the body has none yet; none for
-/// a handle the pass does not know.
-fn damage_of<'a>(
-    pass: &'a mut Vec<Damage>,
-    indices: &mut [Option<usize>],
-    handle: Handle,
-) -> Option<&'a mut Damage> {
-    let entry = indices.get_mut(handle.index as usize)?;
-    let position = *entry.get_or_insert_with(|| {
-        pass.push(Damage {
-            body: handle,
-            slot: u32::try_from(pass.len()).unwrap_or(u32::MAX),
-            impulse: Vec3::ZERO,
-            closing_speed: 0.0,
+/// The damage a pass has gathered so far.
+#[derive(Default)]
+struct Pass {
+    /// The damage of each damaged body, in the order they were first hit.
+    damages: Vec<Damage>,
+    /// The place of the damage of each body in `damages`, by body index.
+    indices: Vec<Option<usize>>,
+    /// Whether the fracture of each body is being worked out, by body index.
+    busy: Vec<bool>,
+}
+
+impl Pass {
+    /// Whether the fracture of a body is being worked out, so that the body
+    /// takes no damage in this pass.
+    fn is_busy(&self, handle: Handle) -> bool {
+        self.busy
+            .get(handle.index as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// The damage of a body, made when the body has none yet; none for a
+    /// handle the pass does not know.
+    fn damage_of(&mut self, handle: Handle) -> Option<&mut Damage> {
+        let entry = self.indices.get_mut(handle.index as usize)?;
+        let damages = &mut self.damages;
+        let position = *entry.get_or_insert_with(|| {
+            damages.push(Damage {
+                body: handle,
+                slot: u32::try_from(damages.len()).unwrap_or(u32::MAX),
+                impulse: Vec3::ZERO,
+                closing_speed: 0.0,
+            });
+            damages.len() - 1
         });
-        pass.len() - 1
-    });
-    pass.get_mut(position)
+        damages.get_mut(position)
+    }
 }
 
 /// A direction of length one that looks random and follows from `seed` alone.
@@ -392,27 +466,45 @@ fn scattered_axis(seed: u64) -> Vec3 {
 }
 
 impl Bodies {
-    /// Adds the stress of one hit to the body it hit.
+    /// Adds the stress of one hit to the body it hit. A hit on a body whose
+    /// fracture is being worked out is held, where it struck the body, for
+    /// the pass after that fracture is applied, up to [`HELD_LIMIT`] of
+    /// them.
     fn accumulate<H: Host>(
-        &self,
+        &mut self,
         host: &mut H,
-        pass: &mut Vec<Damage>,
-        indices: &mut [Option<usize>],
+        pass: &mut Pass,
         handle: Handle,
         hit: &Hit,
         impulse: f32,
         settings: &Settings,
     ) -> Result<(), Failure> {
-        let Some(body) = self.get(handle) else {
+        let Some(&body) = self.get(handle) else {
             return Ok(());
         };
-        let Some(found) = damage_of(pass, indices, handle) else {
+        if pass.is_busy(handle) {
+            if self.held_hits.len() < HELD_LIMIT {
+                let pose = host.pose(&body).transform;
+                let inverse = pose.basis.transposed();
+                self.held_hits.push(HeldHit {
+                    body: handle,
+                    hit: Hit {
+                        world: inverse * (hit.world - pose.origin),
+                        direction: inverse * hit.direction,
+                        closing_speed: hit.closing_speed,
+                    },
+                    impulse,
+                });
+            }
+            return Ok(());
+        }
+        let Some(found) = pass.damage_of(handle) else {
             return Ok(());
         };
         found.impulse += hit.direction * impulse;
         found.closing_speed = select_max(found.closing_speed, hit.closing_speed);
         let slot = found.slot;
-        let pose = host.pose(body).transform;
+        let pose = host.pose(&body).transform;
         let params = ImpactParams {
             radius: settings.maximum_damage_radius,
             falloff_radius: settings.stress_falloff_radius,
@@ -421,13 +513,32 @@ impl Bodies {
         host.add_damage(slot, body.grid, &pose, hit.world, impulse, &params)
     }
 
-    /// Turns this step's impacts into damage, breaks voxels, and splits bodies
-    /// into pieces.
+    /// Applies the fractures that are due, then turns this step's impacts,
+    /// blows and holes into damage and starts the fractures of the bodies
+    /// they damaged.
+    ///
+    /// What a step breaks comes away [`LATENCY`] steps later: the host works
+    /// a fracture out between the two passes, away from the thread that
+    /// steps the scene, and a pass costs that thread the damage it notes and
+    /// the pieces it makes. A body that is gone by then is passed over.
     pub(super) fn process_destruction<H: Host>(&mut self, host: &mut H) -> Result<(), Failure> {
         self.physics_step += 1;
         self.outcome.stats = Stats::default();
         self.outcome.breaks.clear();
         host.begin_pass();
+        while self
+            .flights
+            .front()
+            .is_some_and(|flight| flight.due <= self.physics_step)
+        {
+            let Some(flight) = self.flights.pop_front() else {
+                break;
+            };
+            host.collect_fractures();
+            for damage in &flight.damages {
+                self.fracture(host, damage)?;
+            }
+        }
         let settings = host.settings();
         if !settings.enabled {
             return Ok(());
@@ -435,7 +546,12 @@ impl Bodies {
         let impacts = host.impacts(settings.minimum_impact_speed);
         let blows = host.take_blows();
         let holes = host.take_holes();
-        if impacts.is_empty() && blows.is_empty() && holes.is_empty() {
+        if impacts.is_empty()
+            && blows.is_empty()
+            && holes.is_empty()
+            && self.held_hits.is_empty()
+            && self.held_holes.is_empty()
+        {
             return Ok(());
         }
         let outcome = self.destroy(host, &impacts, (&blows, &holes), &settings);
@@ -501,19 +617,63 @@ fn body_is_crumb(body: Option<&Body>, size: Vec3) -> bool {
 
 impl Bodies {
     /// Carves every hole out of each body it reaches: one whose grid, grown
-    /// by the reach of the hole, holds its middle, other than a crumb. Bodies
-    /// are tried in index order, each with the holes near it along x, in the
-    /// order they were made, and a body made a step ago is carved like any
-    /// other.
+    /// by the reach of the hole, holds its middle, other than a crumb. A
+    /// hole that reaches a body whose fracture is being worked out is held
+    /// for that body and carved by the pass after the fracture is applied;
+    /// the holes held so far come first. The host is handed every hole of
+    /// every body at once, so it may carve the bodies side by side.
     fn carve<H: Host>(
         &mut self,
         host: &mut H,
-        holes: &[Hole],
-        pass: &mut Vec<Damage>,
-        indices: &mut [Option<usize>],
+        fresh: &[Hole],
+        pass: &mut Pass,
     ) -> Result<(), Failure> {
-        if holes.is_empty() {
+        let held = std::mem::take(&mut self.held_holes);
+        if fresh.is_empty() && held.is_empty() {
             return Ok(());
+        }
+        let mut holes: Vec<Hole> = Vec::with_capacity(held.len() + fresh.len());
+        let mut carves: Vec<Carve> = Vec::new();
+        for (handle, hole) in held {
+            let Some(&body) = self.get(handle) else {
+                continue;
+            };
+            if pass.is_busy(handle) {
+                self.held_holes.push((handle, hole));
+                continue;
+            }
+            let Some(slot) = pass.damage_of(handle).map(|found| found.slot) else {
+                continue;
+            };
+            carves.push(Carve {
+                slot,
+                grid: body.grid,
+                pose: host.pose(&body).transform,
+                hole: u32::try_from(holes.len()).unwrap_or(u32::MAX),
+            });
+            holes.push(hole);
+        }
+        let first = u32::try_from(holes.len()).unwrap_or(u32::MAX);
+        holes.extend_from_slice(fresh);
+        self.carve_fresh(host, fresh, first, pass, &mut carves);
+        host.add_holes(&carves, &holes)
+    }
+
+    /// Lists the carving of the holes made since the last pass, `first` the
+    /// index of the first of them among the holes the host is handed. Bodies
+    /// are tried in index order, each with the holes near it along x, in the
+    /// order they were made, and a body made a step ago is carved like any
+    /// other.
+    fn carve_fresh<H: Host>(
+        &mut self,
+        host: &mut H,
+        holes: &[Hole],
+        first: u32,
+        pass: &mut Pass,
+        carves: &mut Vec<Carve>,
+    ) {
+        if holes.is_empty() {
+            return;
         }
         let reach_of =
             |hole: &Hole| select_max(hole.soft_radius, 0.0) * HOLE_BULGE + VOXEL_SIZE_METERS;
@@ -549,10 +709,10 @@ impl Bodies {
             let (center, extent) = world_box(&transform, size);
             let from = center.x - extent.x - widest;
             let to = center.x + extent.x + widest;
-            let first = by_x.partition_point(|&index| holes[index as usize].point.x < from);
+            let start = by_x.partition_point(|&index| holes[index as usize].point.x < from);
             near.clear();
             near.extend(
-                by_x[first..]
+                by_x[start..]
                     .iter()
                     .take_while(|&&index| holes[index as usize].point.x <= to)
                     .copied(),
@@ -568,16 +728,24 @@ impl Bodies {
                     && local.x <= size.x + reach
                     && local.y <= size.y + reach
                     && local.z <= size.z + reach;
-                let Some(body) = self.get(handle).filter(|_| inside) else {
+                let Some(&body) = self.get(handle).filter(|_| inside) else {
                     continue;
                 };
-                let Some(slot) = damage_of(pass, indices, handle).map(|found| found.slot) else {
+                if pass.is_busy(handle) {
+                    self.held_holes.push((handle, *hole));
+                    continue;
+                }
+                let Some(slot) = pass.damage_of(handle).map(|found| found.slot) else {
                     continue;
                 };
-                host.add_hole(slot, body.grid, &transform, hole)?;
+                carves.push(Carve {
+                    slot,
+                    grid: body.grid,
+                    pose: transform,
+                    hole: first + index,
+                });
             }
         }
-        Ok(())
     }
 
     /// Adds the stress of every blow to each settled body it reaches: one
@@ -587,8 +755,7 @@ impl Bodies {
         &mut self,
         host: &mut H,
         blows: &[Blow],
-        pass: &mut Vec<Damage>,
-        indices: &mut [Option<usize>],
+        pass: &mut Pass,
         settings: &Settings,
     ) -> Result<(), Failure> {
         if blows.is_empty() {
@@ -612,15 +779,19 @@ impl Bodies {
                     && local.y <= size.y + reach
                     && local.z <= size.z + reach;
                 if inside {
-                    self.accumulate(host, pass, indices, handle, &hit, blow.impulse, settings)?;
+                    self.accumulate(host, pass, handle, &hit, blow.impulse, settings)?;
                 }
             }
         }
         Ok(())
     }
 
-    /// Accumulates the damage of the impacts, the blows and the holes, then
-    /// fractures each damaged body.
+    /// Accumulates the damage of the hits held for the bodies whose
+    /// fractures were being worked out, of the impacts, the blows and the
+    /// holes, then starts the fracture of each damaged body, in index order,
+    /// for the pass [`LATENCY`] steps on to apply. A body whose fracture is
+    /// still being worked out takes no damage meanwhile, so that its
+    /// fracture is found in the grid it is applied to.
     fn destroy<H: Host>(
         &mut self,
         host: &mut H,
@@ -629,7 +800,7 @@ impl Bodies {
         settings: &Settings,
     ) -> Result<(), Failure> {
         let mut owners = Owners::default();
-        let mut indices: Vec<Option<usize>> = Vec::new();
+        let mut pass = Pass::default();
         for &handle in self.table.handles() {
             if let Some(body) = self.table.get(handle) {
                 if body.rigid.is_valid() {
@@ -639,11 +810,30 @@ impl Bodies {
                     Owners::set(&mut owners.fixed, body.fixed.index, handle);
                 }
             }
-            if indices.len() <= handle.index as usize {
-                indices.resize(handle.index as usize + 1, None);
+            if pass.indices.len() <= handle.index as usize {
+                pass.indices.resize(handle.index as usize + 1, None);
             }
         }
-        let mut pass: Vec<Damage> = Vec::new();
+        pass.busy.resize(pass.indices.len(), false);
+        for flight in &self.flights {
+            for damage in &flight.damages {
+                if let Some(busy) = pass.busy.get_mut(damage.body.index as usize) {
+                    *busy = true;
+                }
+            }
+        }
+        for held in std::mem::take(&mut self.held_hits) {
+            let Some(&body) = self.get(held.body) else {
+                continue;
+            };
+            let pose = host.pose(&body).transform;
+            let hit = Hit {
+                world: pose.transform_point(held.hit.world),
+                direction: pose.basis * held.hit.direction,
+                closing_speed: held.hit.closing_speed,
+            };
+            self.accumulate(host, &mut pass, held.body, &hit, held.impulse, settings)?;
+        }
         let mut strongest: Vec<&Impact> = impacts
             .iter()
             .filter(|impact| impact.closing_speed >= settings.minimum_impact_speed)
@@ -665,41 +855,42 @@ impl Bodies {
                 direction: -impact.normal,
                 closing_speed: impact.closing_speed,
             };
-            self.accumulate(
-                host,
-                &mut pass,
-                &mut indices,
-                first,
-                &toward,
-                impact.impulse,
-                settings,
-            )?;
+            self.accumulate(host, &mut pass, first, &toward, impact.impulse, settings)?;
             let away = Hit {
                 world: impact.point + impact.normal * offset,
                 direction: impact.normal,
                 closing_speed: impact.closing_speed,
             };
-            self.accumulate(
-                host,
-                &mut pass,
-                &mut indices,
-                second,
-                &away,
-                impact.impulse,
-                settings,
-            )?;
+            self.accumulate(host, &mut pass, second, &away, impact.impulse, settings)?;
         }
-        self.strike(host, blows, &mut pass, &mut indices, settings)?;
-        self.carve(host, holes, &mut pass, &mut indices)?;
-        pass.sort_by_key(|item| item.body.index);
-        for damage in &pass {
-            self.fracture(host, damage)?;
+        self.strike(host, blows, &mut pass, settings)?;
+        self.carve(host, holes, &mut pass)?;
+        let mut damages = pass.damages;
+        if damages.is_empty() {
+            return Ok(());
         }
+        damages.sort_by_key(|item| item.body.index);
+        let wanted: Vec<Analysis> = damages
+            .iter()
+            .filter_map(|damage| {
+                let body = *self.table.get(damage.body)?;
+                Some(Analysis {
+                    slot: damage.slot,
+                    body,
+                })
+            })
+            .collect();
+        host.start_fractures(&wanted);
+        self.flights.push_back(Flight {
+            due: self.physics_step + LATENCY,
+            damages,
+        });
         Ok(())
     }
 
-    /// Breaks the cells of one damaged body, keeps or removes what is left of
-    /// it and makes bodies of the pieces that came off.
+    /// Breaks the cells of one damaged body as the fracture started for it
+    /// found, keeps or removes what is left of it and makes bodies of the
+    /// pieces that came off.
     fn fracture<H: Host>(&mut self, host: &mut H, damage: &Damage) -> Result<(), Failure> {
         let handle = damage.body;
         let Some(&body) = self.table.get(handle) else {

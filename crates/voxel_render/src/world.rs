@@ -25,6 +25,7 @@
 //! - `debug`: the pass that draws debug lines
 //! - `profile`: GPU zones and ray counters
 //! - `grow_buffer`: storage buffers that grow
+//! - `scatter`: the pass that puts the packed voxels of an upload in place
 //! - `particles`: the particle batch and its passes
 //! - `layout`: bind group layout entries
 //! - `shader`: shader sources
@@ -41,6 +42,7 @@ mod particles;
 mod pipelines;
 mod profile;
 mod renderer;
+mod scatter;
 mod shader;
 mod sky_volume;
 mod volume;
@@ -48,4 +50,13 @@ mod water;
 
 pub use particles::ParticleVolume;
 pub use profile::{GpuCounter, GpuProfile, GpuZone};
-pub use renderer::WorldRenderer;
+pub use renderer::{RecordedFrame, WorldRenderer};
+
+/// What a scoped thread ended with. A panic of the thread is carried on in
+/// the calling one.
+fn joined<T>(thread: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    match thread.join() {
+        Ok(value) => value,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}

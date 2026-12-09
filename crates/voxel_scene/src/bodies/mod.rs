@@ -17,10 +17,13 @@ use voxel_slot::{Handle, SlotMap};
 
 use crate::runtime::Failure;
 
-pub use colliders::{Collider, ColliderMaterial, GridView, build as build_colliders};
+pub use colliders::{
+    Collider, ColliderMaterial, GridView, build as build_colliders,
+    build_changed as build_changed_colliders,
+};
 pub use destruction::{
-    Blow, Break, Component, FailedCell, Group, Hole, Impact, ImpactParams, Motion, Piece, Pose,
-    Replaced, Settings, ShapeRef, Split, Stats, Summary,
+    Analysis, Blow, Break, Carve, Component, FailedCell, Group, Hole, Impact, ImpactParams, Motion,
+    Piece, Pose, Replaced, Settings, ShapeRef, Split, Stats, Summary,
 };
 
 /// A profiler zone open until it is dropped.
@@ -92,14 +95,17 @@ pub trait Host {
     fn sync_owner(&mut self, handle: Handle, body: &Body);
     /// Describes a grid; the view is valid until the next call.
     fn grid_view(&mut self, grid: Handle) -> Option<GridView<'_>>;
-    /// Replaces the shape of a body's physics body with the grid's collision
-    /// data.
+    /// Replaces the shape of the physics body of each body with the collision
+    /// data of its grid, in the order given, each with whether it is debris.
+    /// The collision data of several bodies may be built side by side.
+    ///
+    /// # Errors
+    ///
+    /// How many of the bodies were done, with what failed for the next one.
     fn set_colliders(
         &mut self,
-        body: &Body,
-        collider: Collider,
-        debris: bool,
-    ) -> Result<(), Failure>;
+        bodies: Vec<(Body, Collider, bool)>,
+    ) -> Result<(), (usize, Failure)>;
     /// The destruction settings.
     fn settings(&mut self) -> Settings;
     /// The impacts of the step that just ran whose closing speed is at least
@@ -125,9 +131,10 @@ pub trait Host {
     fn fixed_step_seconds(&mut self) -> f32;
     /// The pose and velocities of a body's physics body.
     fn pose(&mut self, body: &Body) -> Pose;
-    /// Starts a destruction pass: forgets the splits of the last one.
+    /// Starts a destruction pass: forgets the splits and the stress fields
+    /// of the last one. The fractures being worked out are kept.
     fn begin_pass(&mut self);
-    /// Ends a destruction pass: forgets the stress fields and the fracture.
+    /// Ends a destruction pass: forgets the fracture kept last.
     fn end_pass(&mut self);
     /// Adds an impact to a stress field, which is made for the grid when the
     /// slot is the next one.
@@ -140,20 +147,30 @@ pub trait Host {
         impulse: f32,
         params: &ImpactParams,
     ) -> Result<(), Failure>;
-    /// Carves a hole out of the grid of a stress field, which is made for the
-    /// grid when the slot is the next one. `pose` is the pose of the body
-    /// that owns the grid.
-    fn add_hole(
-        &mut self,
-        slot: u32,
-        grid: Handle,
-        pose: &Transform,
-        hole: &Hole,
-    ) -> Result<(), Failure>;
-    /// Finds what the stress of a field breaks, keeping the fracture; none when
-    /// nothing fails. A group is anchored by a cell at or below the layer
-    /// `anchor_below` and, with `anchor_sides`, by a cell on a vertical face
-    /// of the grid.
+    /// Notes holes to carve out of the grids of stress fields, each of
+    /// `carves` one of `holes` out of one grid. A field is made for its grid
+    /// when its slot is the next one, in the order of `carves`, and the
+    /// holes of one field are carved in that order, when its fracture is
+    /// worked out.
+    fn add_holes(&mut self, carves: &[Carve], holes: &[Hole]) -> Result<(), Failure>;
+    /// Starts working out what the stress fields and holes of the pass
+    /// break, for each of `wanted`, and takes the stress fields of the pass
+    /// with it. The host may work them out on other threads while the scene
+    /// goes on; a later pass collects them with
+    /// [`Host::collect_fractures`].
+    fn start_fractures(&mut self, wanted: &[Analysis]);
+    /// Collects what the fractures of the earliest pass not yet collected
+    /// found, waiting for them when they are still being worked out, for
+    /// [`Host::analyze`] to hand out. Called once for every call of
+    /// [`Host::start_fractures`], in the same order.
+    fn collect_fractures(&mut self);
+    /// What the fracture of a stress field of the pass collected last found,
+    /// keeping the fracture; none when nothing fails or nothing was started.
+    /// The grid, the anchors and whether the body is dynamic are those of
+    /// the body now: when they are not what the fracture was started with,
+    /// or the grid has been written since, the fracture is found again. A
+    /// group is anchored by a cell at or below the layer `anchor_below` and,
+    /// with `anchor_sides`, by a cell on a vertical face of the grid.
     fn analyze(
         &mut self,
         slot: u32,
@@ -218,6 +235,14 @@ pub struct Bodies {
     owners_at: Option<(u64, u64)>,
     /// What the latest destruction pass did.
     outcome: Outcome,
+    /// The fractures being worked out, the ones started first in front.
+    flights: std::collections::VecDeque<destruction::Flight>,
+    /// The hits on bodies that do not move whose fractures were being worked
+    /// out, for the pass after those are applied.
+    held_hits: Vec<destruction::HeldHit>,
+    /// The holes that reached bodies whose fractures were being worked out,
+    /// each with its body, for the pass after those are applied.
+    held_holes: Vec<(Handle, Hole)>,
 }
 
 /// What a destruction pass did.
@@ -334,7 +359,9 @@ impl Bodies {
     ///
     /// Only the bodies that can have changed are looked at: those added or
     /// handed out to be changed, and those whose grid the host reports as
-    /// edited. A body at rest whose grid nobody touched costs nothing.
+    /// edited. A body at rest whose grid nobody touched costs nothing. The
+    /// host is handed every body to rebuild at once, so that it may build
+    /// the collision data of the hundreds of pieces of a blast side by side.
     fn synchronize_colliders<H: Host>(&mut self, host: &mut H) -> Result<(), Failure> {
         self.edited.clear();
         host.take_edited_grids(&mut self.edited);
@@ -356,6 +383,9 @@ impl Bodies {
         self.ordered
             .sort_unstable_by_key(|handle| (handle.index, handle.generation));
         self.ordered.dedup();
+        let mut jobs: Vec<(Body, Collider, bool)> = Vec::new();
+        let mut built: Vec<(usize, Handle, u64)> = Vec::new();
+        let mut missing = None;
         for position in 0..self.ordered.len() {
             let Some(&handle) = self.ordered.get(position) else {
                 continue;
@@ -368,40 +398,45 @@ impl Bodies {
             } else {
                 host.cells_changed_since(body.grid, body.collider_version)
             };
-            let built = host
-                .grid_view(body.grid)
-                .ok_or(Failure { message: None })
-                .map(|view| {
-                    let version = view.version;
-                    if body.collider_version == version {
-                        return None;
-                    }
-                    let collider = if changed.is_empty() {
-                        colliders::build(&view)
-                    } else {
-                        colliders::build_changed(&view, changed)
-                    };
-                    let debris = body.fragment && colliders::is_debris(&view);
-                    Some((version, collider, debris))
-                })
-                .and_then(|built| match built {
-                    Some((version, collider, debris)) => host
-                        .set_colliders(&body, collider, debris)
-                        .map(|()| Some(version)),
-                    None => Ok(None),
-                });
-            match built {
-                Ok(Some(version)) => {
-                    if let Some(stored) = self.table.get_mut(handle) {
-                        stored.collider_version = version;
-                    }
-                }
-                Ok(None) => {}
-                Err(failure) => {
-                    self.unchecked.extend_from_slice(&self.ordered[position..]);
-                    return Err(failure);
-                }
+            let Some(view) = host.grid_view(body.grid) else {
+                missing = Some(position);
+                break;
+            };
+            let version = view.version;
+            if body.collider_version == version {
+                continue;
             }
+            let collider = if changed.is_empty() {
+                colliders::build(&view)
+            } else {
+                colliders::build_changed(&view, changed)
+            };
+            let debris = body.fragment && colliders::is_debris(&view);
+            jobs.push((body, collider, debris));
+            built.push((position, handle, version));
+        }
+        let outcome = host.set_colliders(jobs);
+        let done = match &outcome {
+            Ok(()) => built.len(),
+            Err((done, _)) => (*done).min(built.len()),
+        };
+        for &(_, handle, version) in &built[..done] {
+            if let Some(stored) = self.table.get_mut(handle) {
+                stored.collider_version = version;
+            }
+        }
+        let failed = match outcome {
+            Err((_, failure)) => Some((
+                built
+                    .get(done)
+                    .map_or(self.ordered.len(), |&(position, _, _)| position),
+                failure,
+            )),
+            Ok(()) => missing.map(|position| (position, Failure { message: None })),
+        };
+        if let Some((position, failure)) = failed {
+            self.unchecked.extend_from_slice(&self.ordered[position..]);
+            return Err(failure);
         }
         Ok(())
     }

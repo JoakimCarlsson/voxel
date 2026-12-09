@@ -14,6 +14,7 @@ mod error;
 mod fracture;
 mod grid;
 mod material;
+mod spread;
 
 pub use bands::{
     HARDNESS_UNBREAKABLE, MATERIAL_BANDS, MATERIAL_TYPE_COUNT, MaterialBand, MaterialType,
@@ -23,5 +24,6 @@ pub use bands::{
 pub use damage::{Damage, Hole, ImpactParams, MAXIMUM_HOLE_RADIUS, RIM_METERS};
 pub use error::Error;
 pub use fracture::{Component, FailedCell, Fracture, Group};
-pub use grid::{CellBox, Coord, Dims, Grid, MAX_DIM, PALETTE_SIZE, VOXEL_SIZE_METERS};
+pub use grid::{CellBox, Coord, Dims, Grid, MAX_DIM, PALETTE_SIZE, VOXEL_SIZE_METERS, fewer_boxes};
 pub use material::{Color, Material};
+pub use spread::{Alone, Spread, each_mut, gather};

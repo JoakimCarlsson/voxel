@@ -55,26 +55,44 @@ fn ray_sphere(
     return vec3<f32>(along - half_chord, along + half_chord, 1.0);
 }
 
-// How much of the light that leaves `p` toward the light of sample `s`
-// arrives: nothing behind a voxel, and what the smoke lets through.
-fn fog_visibility(light: Light, p: vec3<f32>, s: LightSample) -> f32 {
-    if (light.flags & FLAG_SHADOW) != 0u && s.t_max > 0.0
-        && world_trace_any(p, p, s.direction, s.t_max, NO_GRID) {
+// The point of a view ray picked for one light: how much its light counts,
+// the share of the pixels it is traced for, zero where this pixel is not
+// among them, and the shadow ray from it toward the light.
+struct FogPick {
+    weight: f32,
+    chance: f32,
+    p: vec3<f32>,
+    direction: vec3<f32>,
+    t_max: f32,
+}
+
+// A pick that adds nothing.
+fn no_pick() -> FogPick {
+    return FogPick(0.0, 0.0, vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
+}
+
+// How much of the light that leaves the point of `pick` toward its light
+// arrives: nothing behind a voxel, and what the smoke lets through. Every
+// kind of light is traced from here, so the pass walks the world in one
+// place.
+fn fog_visibility(light: Light, pick: FogPick) -> f32 {
+    if (light.flags & FLAG_SHADOW) != 0u && pick.t_max > 0.0
+        && world_trace_any(pick.p, pick.p, pick.direction, pick.t_max, NO_GRID) {
         return 0.0;
     }
     if frame.volume_shadows != 0u {
-        return particle_transmittance_coarse(p, s.direction, s.t_max);
+        return particle_transmittance_coarse(pick.p, pick.direction, pick.t_max);
     }
     return 1.0;
 }
 
-// The light of a directional light the fog scatters toward the camera along
-// the ray up to `reach`: one point, weighed by the fog there, what the fog in
-// front of it lets through and the phase function. The point is picked with
-// a density that falls along the ray as the fog at full density dims what
-// lies behind it, which is how much a point adds where the fog is even: every
-// pick then counts alike, and the haze is as smooth as its shadows are.
-fn sun_fog(light: Light, ray: Ray, reach: f32, vpx: vec2<u32>, salt: u32) -> vec3<f32> {
+// The point of a directional light's fog along the ray up to `reach`,
+// weighed by the fog there, what the fog in front of it lets through and the
+// phase function. The point is picked with a density that falls along the
+// ray as the fog at full density dims what lies behind it, which is how much
+// a point adds where the fog is even: every pick then counts alike, and the
+// haze is as smooth as its shadows are.
+fn sun_fog(light: Light, ray: Ray, reach: f32, vpx: vec2<u32>, salt: u32) -> FogPick {
     let rate = max(frame.fog_density, 1.0 / max(reach, 1.0));
     let covered = 1.0 - exp(-reach * rate);
     let t = min(-log(1.0 - fog_noise(vpx, salt) * covered) / rate, reach);
@@ -85,10 +103,7 @@ fn sun_fog(light: Light, ray: Ray, reach: f32, vpx: vec2<u32>, salt: u32) -> vec
         fog_sigma(p) * fog_transmittance(ray.origin, ray.direction, t)
         * fog_phase(dot(ray.direction, s.direction)) * s.attenuation / density;
     let chance = traced_share(weight * luminance(light.radiance), vpx, salt + 4u);
-    if chance <= 0.0 {
-        return vec3<f32>(0.0);
-    }
-    return light.radiance * (weight * fog_visibility(light, p, s) / chance);
+    return FogPick(weight, chance, p, s.direction, s.t_max);
 }
 
 // The share of the pixels a light that adds `brightness` to the fog of a
@@ -103,12 +118,11 @@ fn traced_share(brightness: f32, vpx: vec2<u32>, salt: u32) -> f32 {
     return select(0.0, share, fog_noise(vpx, salt) < share);
 }
 
-// The light of a local light the fog scatters toward the camera along the
-// ray up to `reach`: one point of the stretch of the ray within the light's
-// range, picked with a density that follows the inverse square falloff along
-// the ray, so that the glow beside the lamp is found and not lost between
-// samples.
-fn local_fog(light: Light, ray: Ray, reach: f32, vpx: vec2<u32>, salt: u32) -> vec3<f32> {
+// The point of a local light's fog along the ray up to `reach`: one point of
+// the stretch of the ray within the light's range, picked with a density
+// that follows the inverse square falloff along the ray, so that the glow
+// beside the lamp is found and not lost between samples.
+fn local_fog(light: Light, ray: Ray, reach: f32, vpx: vec2<u32>, salt: u32) -> FogPick {
     let around = ray_sphere(
             ray.origin,
             ray.direction,
@@ -116,7 +130,7 @@ fn local_fog(light: Light, ray: Ray, reach: f32, vpx: vec2<u32>, salt: u32) -> v
             light.range + light.source_radius,
         );
     if around.z == 0.0 || around.y <= 0.0 || around.x >= reach {
-        return vec3<f32>(0.0);
+        return no_pick();
     }
     let jitter =
         (vec3<f32>(fog_noise(vpx, salt), fog_noise(vpx, salt + 1u), fog_noise(vpx, salt + 2u)) * 2.0
@@ -126,7 +140,7 @@ fn local_fog(light: Light, ray: Ray, reach: f32, vpx: vec2<u32>, salt: u32) -> v
     let near = max(span.x, 0.0);
     let far = min(span.y, reach);
     if span.z == 0.0 || far <= near {
-        return vec3<f32>(0.0);
+        return no_pick();
     }
     let along = dot(center - ray.origin, ray.direction);
     let apart = ray.origin + ray.direction * along - center;
@@ -141,16 +155,13 @@ fn local_fog(light: Light, ray: Ray, reach: f32, vpx: vec2<u32>, salt: u32) -> v
     placed.position = center;
     let s = light_toward(placed, p, vec3<f32>(0.0));
     if !s.valid {
-        return vec3<f32>(0.0);
+        return no_pick();
     }
     let weight =
         fog_sigma(p) * fog_transmittance(ray.origin, ray.direction, t) * ISOTROPIC_PHASE
         * s.attenuation * inverse_density;
     let chance = traced_share(weight * luminance(light.radiance), vpx, salt + 4u);
-    if chance <= 0.0 {
-        return vec3<f32>(0.0);
-    }
-    return light.radiance * (weight * fog_visibility(light, p, s) / chance);
+    return FogPick(weight, chance, p, s.direction, s.t_max);
 }
 
 // Writes the light the fog scatters along the ray of one half resolution
@@ -176,10 +187,14 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
             if (light.flags & FLAG_LIGHTS_SCENE) == 0u {
                 continue;
             }
+            var pick: FogPick;
             if light.kind == KIND_DIRECTIONAL {
-                sum += sun_fog(light, ray, reach, thread_id.xy, 300u + index * 5u);
+                pick = sun_fog(light, ray, reach, thread_id.xy, 300u + index * 5u);
             } else {
-                sum += local_fog(light, ray, reach, thread_id.xy, 300u + index * 5u);
+                pick = local_fog(light, ray, reach, thread_id.xy, 300u + index * 5u);
+            }
+            if pick.chance > 0.0 {
+                sum += light.radiance * (pick.weight * fog_visibility(light, pick) / pick.chance);
             }
         }
     }

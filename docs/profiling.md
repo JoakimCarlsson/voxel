@@ -59,9 +59,11 @@ The GPU tree is one `frame` zone around the world passes, holding
 `world volume`, `sky light`, `cloud shadow`, `cover map`, `primary`, `light clusters`,
 `diffuse light`, `denoise`, `fog` (with `fog light` and
 `fog denoise` inside it), `clouds`, `particles`,
-`reflections`, `composite hdr`, `taa`, `exposure meter`, `motion blur`,
+`reflections`, `composite hdr`, `taa`, `motion blur`,
 `depth of field`, `bloom`,
-`sharp particles` and `composite`, each present only in frames that run it.
+`sharp particles`, `composite` and `exposure meter`, each present only in frames that run it.
+The meter reads the anti-aliased colour and is recorded last, once the
+exposure of the frame before is known.
 The interface overlay is not timed. Shadows and
 ambient occlusion are traced inside the diffuse light shader, so their time is
 part of `diffuse light`: a dispatch cannot be divided by timestamps. While a frame is
@@ -70,9 +72,14 @@ steps each takes, summed per wave and added to a small buffer, so `gpu/shadow
 steps` against `gpu/ao steps` is how that time divides between them.
 
 GPU results come back a frame late. The recorder holds a finished frame until
-the renderer, before drawing the next profiled frame, waits for the GPU work of
+the renderer, before submitting the next profiled frame, waits for the GPU work of
 the one before and hands its timestamps and counters back, then writes both
 halves together, so every frame in a capture carries its own GPU zones.
+
+The CPU `draw` zone holds that wait. A frame is uploaded and its passes are
+recorded before it, while the GPU still draws the frame before, so `draw`
+reads close to the GPU frame when the GPU is what the frame waits for and
+close to the cost of recording when it is not.
 
 ## Recording
 

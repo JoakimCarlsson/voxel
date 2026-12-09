@@ -15,7 +15,7 @@ use crate::offscreen::{OFFSCREEN_FORMAT, OffscreenTarget, read_texture_rgba8};
 use crate::overlay::{clear_view, draw_overlays};
 use crate::surface::Surface;
 use crate::ui_pass::{UiDrawData, UiPass};
-use crate::world::{GpuProfile, WorldRenderer};
+use crate::world::{GpuProfile, RecordedFrame, WorldRenderer};
 
 /// What a renderer draws into.
 enum Target {
@@ -349,18 +349,17 @@ impl Renderer {
         }
     }
 
-    /// Draws one frame: the world, the overlays, the capture and the present,
-    /// after waiting for the GPU to finish the frame before, so one frame is
-    /// in flight.
+    /// Draws one frame: the world, the overlays, the capture and the present.
+    /// The world is uploaded and its passes recorded first, while the GPU may
+    /// still be drawing the frame before, and its first passes are submitted
+    /// behind that frame; the renderer then waits for the GPU to finish the
+    /// frame before, adopts what it measured and submits the rest. One frame
+    /// is in flight, the recording costs the frame no time of its own, and
+    /// the GPU has work while the rest is being submitted.
     pub fn draw(&mut self, draw: &FrameDraw<'_>) -> DrawOutcome {
         let Some(size) = self.prepare_target(draw.pixels) else {
             return DrawOutcome::Skipped;
         };
-        self.gpu.wait_idle();
-        let profiled = draw.profile.is_some();
-        if profiled {
-            self.profiles.extend(self.world.finish_profile(&self.gpu));
-        }
         let surface_frame = match &mut self.target {
             Target::Window(surface) => match surface.acquire(&self.gpu) {
                 Some(frame) => Some(frame),
@@ -379,7 +378,26 @@ impl Renderer {
             (None, Target::Offscreen(target)) => target.view().clone(),
             (None, Target::Window(_)) => return DrawOutcome::Skipped,
         };
-        self.record(draw, &view, size);
+        let (rect, backdrop) = self.placement(draw, size);
+        let recorded = self.record_world(draw, &view, size, (rect, backdrop));
+        match recorded {
+            Some(_) => self.world.wait_for_frame(&self.gpu),
+            None => self.gpu.wait_idle(),
+        }
+        if draw.profile.is_some() {
+            self.profiles.extend(self.world.finish_profile(&self.gpu));
+        }
+        match (draw.frame, recorded) {
+            (Some(frame), Some(recorded)) => self.world.submit_frame(&self.gpu, frame, recorded),
+            (None, _) => {
+                if let Backdrop::Clear(color) = backdrop {
+                    clear_view(&self.gpu, &view, color);
+                }
+            }
+            (Some(_), None) => {}
+        }
+        let ui = std::mem::take(&mut self.ui_ready).then_some(&self.ui);
+        draw_overlays(&self.gpu, &view, ui);
         if self.capture_requested {
             self.capture_requested = false;
             let pixels = match (&surface_frame, &self.target) {
@@ -404,41 +422,44 @@ impl Renderer {
         DrawOutcome::Drawn
     }
 
-    /// Records the world into `view`, which is `size` pixels, then the
-    /// overlays handed over since the last frame.
-    fn record(&mut self, draw: &FrameDraw<'_>, view: &wgpu::TextureView, size: (u32, u32)) {
+    /// Where the world of `draw` goes in a target of `size` pixels, and what
+    /// lies under it: the rectangle the draw names, or the render extent
+    /// fitted to the target, over black when that scales it.
+    fn placement(&self, draw: &FrameDraw<'_>, size: (u32, u32)) -> (PresentRect, Backdrop) {
         let extent = self.effective_extent(size);
-        let (rect, backdrop) = match draw.placed {
+        match draw.placed {
             Some(rect) => (rect, draw.backdrop),
             None if extent != size => (
                 PresentRect::fitted(size, extent),
                 Backdrop::Clear(wgpu::Color::BLACK),
             ),
             None => (PresentRect::fitted(size, extent), draw.backdrop),
-        };
-        match draw.frame {
-            Some(frame) => {
-                let mut output = Output::new(view, size).placed(rect);
-                output = match backdrop {
-                    Backdrop::Clear(color) => output.cleared_to(color),
-                    Backdrop::Keep => output.over(),
-                };
-                if let Some(lines) = draw.debug {
-                    output = output.with_debug(lines);
-                }
-                if let Some(number) = draw.profile {
-                    output = output.profiled(number);
-                }
-                self.world.render_to(&self.gpu, frame, output);
-            }
-            None => {
-                if let Backdrop::Clear(color) = backdrop {
-                    clear_view(&self.gpu, view, color);
-                }
-            }
         }
-        let ui = std::mem::take(&mut self.ui_ready).then_some(&self.ui);
-        draw_overlays(&self.gpu, view, ui);
+    }
+
+    /// Uploads the world of `draw` and records its passes into `view`, which
+    /// is `size` pixels, at `placed`, without submitting them. Returns
+    /// nothing for a draw with no world.
+    fn record_world(
+        &mut self,
+        draw: &FrameDraw<'_>,
+        view: &wgpu::TextureView,
+        size: (u32, u32),
+        placed: (PresentRect, Backdrop),
+    ) -> Option<RecordedFrame> {
+        let frame = draw.frame?;
+        let mut output = Output::new(view, size).placed(placed.0);
+        output = match placed.1 {
+            Backdrop::Clear(color) => output.cleared_to(color),
+            Backdrop::Keep => output.over(),
+        };
+        if let Some(lines) = draw.debug {
+            output = output.with_debug(lines);
+        }
+        if let Some(number) = draw.profile {
+            output = output.profiled(number);
+        }
+        self.world.record_frame(&self.gpu, frame, output)
     }
 }
 

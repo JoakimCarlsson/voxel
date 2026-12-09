@@ -1,7 +1,14 @@
 //! The fixed step and its phase order.
+#![allow(
+    unsafe_code,
+    clippy::undocumented_unsafe_blocks,
+    reason = "raw pointers into the shared body arrays that the block decomposition keeps disjoint"
+)]
 
 use crate::contact;
 use crate::contact::graph;
+use crate::parallel::blocks;
+use crate::parallel::shared;
 use crate::profile;
 use crate::solver;
 use crate::world;
@@ -17,6 +24,10 @@ use crate::world::{StepTime, elapsed_ms};
 
 /// Largest contact frequency as a fraction of the substep rate.
 const MAX_CONTACT_HERTZ_FRACTION: f32 = 0.125;
+
+/// Active bodies per block when their solver inputs are read and their
+/// solved state is written back.
+const BODY_GRAIN: usize = 256;
 
 impl world::World {
     /// Advances the simulation by one fixed step.
@@ -77,15 +88,11 @@ impl world::World {
         self.finalize_sleep(time, &mut stats);
         self.timings.sleep_ms = elapsed_ms(mark);
 
-        for index in 0..self.active_slots.len() {
-            let handle = self.bodies[self.active_slots[index] as usize].handle;
-            WorldAccess::clear_applied_forces(self.rigid_bodies.at_mut(handle));
-        }
-
         self.fill_contact_stats(&mut stats);
         self.stats = stats;
         self.step_index += 1;
         self.timings.step_ms = elapsed_ms(step_mark);
+        self.busy = world::busy_after(self.timings.step_ms, self.busy);
     }
 
     /// Fills the pair, touching contact and contact point counters from the
@@ -127,22 +134,42 @@ impl world::World {
     }
 
     /// Lists the awake bodies as the solver's active bodies, solves every
-    /// touching contact and writes the solved velocities and poses back.
+    /// touching contact, writes the solved velocities and poses back and
+    /// clears the forces applied for the step. The bodies are read and
+    /// written in blocks, on the pool when there are at least two of them.
+    ///
+    /// Sound because the active slots are distinct, so no two blocks reach
+    /// the same input, slot index or body.
     fn solve_contacts(&mut self, time: StepTime, stats: &mut world::Stats) {
         let context = self.solver_context(time);
         self.active_slots.clear();
         self.active_slots.extend_from_slice(&self.awake_bodies);
         self.body_local.resize(self.bodies.len(), 0);
-        self.body_inputs.clear();
-        for (index, &slot) in self.active_slots.iter().enumerate() {
-            let body = self.rigid_bodies.at(self.bodies[slot as usize].handle);
-            self.body_inputs.push(BodyInput::from_body(body));
-            self.body_local[slot as usize] = index as u32;
+        let count = self.active_slots.len();
+        self.body_inputs.resize(count, BodyInput::default());
+        self.deltas.resize(count, BodyDelta::default());
+        let pool = world::step_pool(&self.task_pool, count, self.busy);
+        {
+            let inputs = shared::Slice::new(&mut self.body_inputs);
+            let local = shared::Slice::new(&mut self.body_local);
+            let (slots, records, bodies) = (&self.active_slots, &self.bodies, &self.rigid_bodies);
+            blocks::run_split(pool, count, BODY_GRAIN, |range| {
+                for index in range {
+                    let slot = slots[index] as usize;
+                    let body = bodies.at(records[slot].handle);
+                    unsafe {
+                        *inputs.get_mut(index) = BodyInput::from_body(body);
+                        *local.get_mut(slot) = index as u32;
+                    }
+                }
+            });
         }
-        self.deltas.clear();
-        self.deltas
-            .resize(self.active_slots.len(), BodyDelta::default());
-
+        let largest_island = self
+            .awake_islands
+            .iter()
+            .map(|&id| self.islands[id as usize].contacts.len())
+            .max()
+            .unwrap_or(0);
         let contact::Table {
             contacts, graph, ..
         } = &mut self.contacts;
@@ -156,7 +183,8 @@ impl world::World {
             static_motions: &self.static_motions,
             deltas: &mut self.deltas,
             context,
-            pool: world::step_pool(&self.task_pool, self.awake_bodies.len()),
+            pool,
+            largest_island,
         };
         self.contact_solver.solve(&mut inputs);
         stats.contact_colors = graph.used_colors();
@@ -166,10 +194,18 @@ impl world::World {
         self.timings.solve_ms = self.contact_solver.timings().iterate_ms;
         self.timings.store_ms = self.contact_solver.timings().store_ms;
 
-        for (index, &slot) in self.active_slots.iter().enumerate() {
-            let body = self.rigid_bodies.at_mut(self.bodies[slot as usize].handle);
-            self.contact_solver.write_back_body(index, body);
-        }
+        let cells = shared::Slice::new(self.rigid_bodies.slots_mut());
+        let (slots, records, solver) = (&self.active_slots, &self.bodies, &self.contact_solver);
+        blocks::run_split(pool, count, BODY_GRAIN, |range| {
+            for index in range {
+                let handle = records[slots[index] as usize].handle;
+                let cell = unsafe { cells.get_mut(handle.index as usize) };
+                if let Some(body) = cell.value_mut(handle.generation) {
+                    solver.write_back_body(index, body);
+                    WorldAccess::clear_applied_forces(body);
+                }
+            }
+        });
         for index in 0..self.active_slots.len() {
             self.mark_changed(self.active_slots[index]);
         }

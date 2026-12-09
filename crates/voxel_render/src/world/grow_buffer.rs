@@ -103,6 +103,11 @@ impl GrowBuffer {
         self.limit
     }
 
+    /// The size of the buffer in bytes.
+    pub fn capacity(&self) -> u64 {
+        self.capacity
+    }
+
     /// Remembers whether `bytes` of content pass the limit, and says so on the
     /// standard error the first time they do since they last fitted.
     fn note_demand(&mut self, bytes: u64) {
@@ -150,14 +155,18 @@ impl GrowBuffer {
         true
     }
 
+    /// Whether `bytes` bytes at `offset` lie inside the buffer.
+    pub fn holds(&self, offset: u64, bytes: u64) -> bool {
+        offset
+            .checked_add(bytes)
+            .is_some_and(|end| end <= self.capacity)
+    }
+
     /// Writes `bytes` at `offset` bytes into the buffer, which `reserve` must
     /// have made large enough. A write that would end past the buffer, as when
     /// the content passed the limit, is dropped whole.
     pub fn write_at(&self, gpu: &Gpu, offset: u64, bytes: &[u8]) {
-        let fits = offset
-            .checked_add(bytes.len() as u64)
-            .is_some_and(|end| end <= self.capacity);
-        if fits && !bytes.is_empty() {
+        if self.holds(offset, bytes.len() as u64) && !bytes.is_empty() {
             gpu.queue.write_buffer(&self.buffer, offset, bytes);
         }
     }

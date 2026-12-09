@@ -28,15 +28,79 @@ use crate::world::{BodyProxies, BodyRecord, Island, ShapeLookup, SleepingSet, de
 /// Most threads the automatic thread count picks.
 const MAX_AUTOMATIC_THREADS: u32 = 16;
 
-/// Awake bodies below which a step runs on the calling thread alone.
+/// Awake bodies below which a step runs on the calling thread alone, unless
+/// the step before it was a long one.
 const PARALLEL_BODIES: usize = 256;
 
+/// Milliseconds a step on the calling thread alone takes from which the next
+/// runs on the pool whatever its body count.
+const BUSY_STEP_MS: f64 = 0.5;
+
+/// Milliseconds a step on the pool takes down to which the next stays on it
+/// whatever its body count.
+const BUSY_POOL_STEP_MS: f64 = 0.2;
+
+/// Whether the step after one that took `step_ms` milliseconds, `busy`
+/// telling whether that one was taken for busy, runs on the pool whatever
+/// its body count.
+pub(crate) fn busy_after(step_ms: f64, busy: bool) -> bool {
+    step_ms
+        >= if busy {
+            BUSY_POOL_STEP_MS
+        } else {
+            BUSY_STEP_MS
+        }
+}
+
 /// Returns the worker pool the phases of a step with `awake` awake bodies
-/// run on: none when there are fewer than [`PARALLEL_BODIES`], whose work is
-/// so small that waking the workers costs more than it saves. The phases give
-/// the same results with or without the pool.
-pub(crate) fn step_pool(pool: &Option<Pool>, awake: usize) -> Option<&Pool> {
-    pool.as_ref().filter(|_| awake >= PARALLEL_BODIES)
+/// run on: none when there are fewer than [`PARALLEL_BODIES`] and the step
+/// before was not `busy`, since waking the workers for so little work costs
+/// more than it saves. A few bodies can be a lot of work, as a handful of
+/// large voxel chunks falling are, and the body count does not tell: the
+/// time the last step took does. The phases give the same results with or
+/// without the pool.
+pub(crate) fn step_pool(pool: &Option<Pool>, awake: usize, busy: bool) -> Option<&Pool> {
+    pool.as_ref().filter(|_| busy || awake >= PARALLEL_BODIES)
+}
+
+/// The worker threads of a world, lent out between steps to run jobs that
+/// have nothing to do with the step, such as the destruction of the voxel
+/// bodies the world simulates.
+///
+/// A world without worker threads runs every job on the calling thread.
+#[derive(Clone, Copy)]
+pub struct Workers<'a> {
+    /// The pool of the world, when it has one.
+    pool: Option<&'a Pool>,
+}
+
+impl Workers<'_> {
+    /// Calls `job` once with every index below `count` and returns when
+    /// every call has returned. The calls run at once on the workers and the
+    /// calling thread, in any order.
+    ///
+    /// # Panics
+    ///
+    /// When called from inside a job of the same workers.
+    pub fn each(&self, count: usize, job: &(dyn Fn(usize) + Sync)) {
+        match self.pool {
+            Some(pool) if count > 1 => pool.parallel_for(count, 1, |begin, end| {
+                for index in begin..end {
+                    job(index);
+                }
+            }),
+            _ => {
+                for index in 0..count {
+                    job(index);
+                }
+            }
+        }
+    }
+
+    /// Counts the threads a job runs on, the calling one among them.
+    pub fn thread_count(&self) -> u32 {
+        self.pool.map_or(1, Pool::thread_count)
+    }
 }
 
 /// The available parallelism up to which every thread is used.
@@ -125,7 +189,11 @@ pub struct World {
     /// took them.
     pub(crate) changed_statics: Vec<StaticHandle>,
     /// One flag per island id: whether the island stays awake.
-    pub(crate) island_awake: Vec<u8>,
+    pub(crate) island_awake: Vec<std::sync::atomic::AtomicU8>,
+    /// The contacts near the cells of a static body that were changed in
+    /// place, with their positions in the edge list of the body; kept between
+    /// steps so that a step allocates nothing once it has grown.
+    pub(crate) patched_contacts: Vec<(u32, u32)>,
     /// Encoded contact changes found by the narrowphase, sorted.
     pub(crate) changed_ids: Vec<u32>,
     /// The buffers of each thread of the narrowphase.
@@ -134,10 +202,14 @@ pub struct World {
     pub(crate) collide_ids: Vec<u32>,
     /// Manifolds waiting for a contact to be created, reused between steps.
     pub(crate) collide_deferred: Vec<(u32, crate::collision::voxel_narrow::Clusters)>,
-    /// Ids of the costly voxel pairs of the narrowphase, handed out first.
-    pub(crate) collide_large: Vec<u32>,
+    /// The costly voxel pairs of the narrowphase, scanned after the others:
+    /// the cells the fat boxes of each overlap by and the id of its contact.
+    pub(crate) collide_large: Vec<(u32, u32)>,
     /// Indices into the active bodies of the bullets that moved fast.
     pub(crate) bullet_indices: Vec<u32>,
+    /// Indices into the active bodies of those that moved fast in the step,
+    /// reused between steps.
+    pub(crate) fast_indices: Vec<u32>,
     /// Travel of each active body at the start of the bullet phase.
     pub(crate) travel_snapshot: Vec<Vec3>,
     /// How each rigid body slot is expected to move in the coming step,
@@ -166,6 +238,9 @@ pub struct World {
     pub(crate) task_pool: Option<Pool>,
     /// Thread count the pool was created for.
     pub(crate) task_pool_threads: u32,
+    /// Whether the last step took long enough for the next to run on the
+    /// pool whatever its body count.
+    pub(crate) busy: bool,
     /// Receiver of the profiler zones, if any.
     pub(crate) hook: Option<Arc<dyn Hook>>,
 }
@@ -211,6 +286,7 @@ impl World {
             changed_flags: Vec::new(),
             changed_statics: Vec::new(),
             island_awake: Vec::new(),
+            patched_contacts: Vec::new(),
             changed_ids: Vec::new(),
             collide_workers: Vec::new(),
             collide_ids: Vec::new(),
@@ -221,6 +297,7 @@ impl World {
             body_motions: Vec::new(),
             ended_events: Vec::new(),
             touching_ids: Vec::new(),
+            fast_indices: Vec::new(),
             impacts: Vec::new(),
             contact_events: Vec::new(),
             deltas: Vec::new(),
@@ -230,6 +307,7 @@ impl World {
             contact_solver: solver::Solver::new(),
             task_pool: None,
             task_pool_threads: 0,
+            busy: false,
             hook: None,
         }
     }
@@ -434,8 +512,17 @@ impl World {
     /// Returns the worker pool the phases of the step run on, as
     /// [`step_pool`] picks it.
     pub(crate) fn pool(&self) -> Option<&Pool> {
-        step_pool(&self.task_pool, self.awake_bodies.len())
+        step_pool(&self.task_pool, self.awake_bodies.len(), self.busy)
     }
+
+    /// Lends out the worker threads of the world, which it has once it has
+    /// taken a step with more than one thread.
+    pub fn workers(&self) -> Workers<'_> {
+        Workers {
+            pool: self.task_pool.as_ref(),
+        }
+    }
+
     /// Creates, replaces or drops the worker pool so that it matches the
     /// thread count of the settings. One thread or fewer needs no pool.
     pub(crate) fn sync_task_pool(&mut self) {

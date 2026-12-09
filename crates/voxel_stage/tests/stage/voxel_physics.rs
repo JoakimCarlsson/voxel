@@ -369,7 +369,8 @@ fn an_undercut_roof_holds_with_side_anchors() {
 
 /// A blow struck inside a static wall breaks it there with nothing touching
 /// it, a blow struck in the air breaks nothing, and what the wall sheds is
-/// made of the wall's own voxels.
+/// made of the wall's own voxels. What a blow breaks comes away three steps
+/// after the step that took the blow.
 #[test]
 fn a_blow_breaks_a_body_nothing_touches() {
     let mut stage = Stage::new();
@@ -399,7 +400,7 @@ fn a_blow_breaks_a_body_nothing_touches() {
         4000.0,
         12.0,
     );
-    run(&mut stage, 1);
+    run(&mut stage, 4);
     assert_eq!(stage.destruction_stats().failed_voxels, 0);
     assert_eq!(solid(&stage), whole);
 
@@ -409,7 +410,7 @@ fn a_blow_breaks_a_body_nothing_touches() {
         4000.0,
         12.0,
     );
-    run(&mut stage, 1);
+    run(&mut stage, 4);
     let stats = stage.destruction_stats();
     assert!(
         stats.failed_voxels > 50,
@@ -425,7 +426,8 @@ fn a_blow_breaks_a_body_nothing_touches() {
 /// A hole carved in a static wall takes out a ragged ball of it with nothing
 /// touching it: soft radii leave brick alone, the medium radius removes it,
 /// and what comes away is several chunks that start at rest, the lighter
-/// ones spinning.
+/// ones spinning. What a hole carves comes away three steps after the step
+/// that took the hole.
 #[test]
 fn a_hole_carves_a_wall_into_spinning_chunks() {
     let mut stage = Stage::new();
@@ -454,16 +456,16 @@ fn a_hole_carves_a_wall_into_spinning_chunks() {
     let whole = solid(&stage);
     let middle = Vec3::new(3.0, 2.0, 0.6);
     stage.make_hole(middle, 1.5, 0.0, 0.0);
-    run(&mut stage, 1);
+    run(&mut stage, 4);
     assert_eq!(stage.destruction_stats().failed_voxels, 0);
     assert_eq!(solid(&stage), whole);
 
     stage.make_hole(middle + Vec3::new(0.0, 30.0, 0.0), 1.5, 1.5, 0.0);
-    run(&mut stage, 1);
+    run(&mut stage, 4);
     assert_eq!(solid(&stage), whole);
 
     stage.make_hole(middle, 1.5, 1.2, 0.0);
-    run(&mut stage, 1);
+    run(&mut stage, 4);
     let stats = *stage.destruction_stats();
     assert!(stats.failed_voxels > 2000, "{}", stats.failed_voxels);
     assert!(stats.bodies_created >= 3, "{}", stats.bodies_created);

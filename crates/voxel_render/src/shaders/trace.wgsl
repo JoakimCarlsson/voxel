@@ -375,13 +375,13 @@ var<private> trace_steps: u32 = 0u;
 
 fn world_level_extent(level: u32) -> vec3<u32> {
     let step = 2u << level;
-    return max((frame.world_dims + (step - 1u)) / step, vec3<u32>(1u));
+    return max((frame.world_dims + (step - 1u)) >> vec3<u32>(level + 1u), vec3<u32>(1u));
 }
 
 // The word of occupancy level `level` that holds `cell` of that level: for
 // level zero a bit per id cell under it that is occupied and, eight bits up,
-// a bit per one that is exact; for the others nonzero where anything lies
-// under it.
+// a bit per one that is exact; for the others a bit per cell of the level
+// below under it that holds anything, bit `x + 2 y + 4 z`.
 fn world_level_word(level: u32, cell: vec3<i32>) -> u32 {
     let extent = world_level_extent(level);
     let c = vec3<u32>(cell);
@@ -400,6 +400,14 @@ fn world_level_offset(level: u32) -> u32 {
         offset += extent.x * extent.y * extent.z;
     }
     return offset;
+}
+
+// Whether the word of an occupancy level above the first says that the cell
+// `under` of the level below, one of the eight under the word's own cell,
+// holds anything.
+fn world_child_bit(word: u32, under: vec3<i32>) -> bool {
+    let corner = under & vec3<i32>(1);
+    return ((word >> u32(corner.x + 2 * corner.y + 4 * corner.z)) & 1u) != 0u;
 }
 
 // The hit of a ray that entered `cell` of the world volume, an exact cell of
@@ -422,14 +430,21 @@ fn exact_cell_hit(g: u32, cell: vec3<i32>, face: u32, t: f32) -> Hit {
 }
 
 // Walks the world volume along a ray and traces the grid of each occupied
-// cell, stopping at the first hit. The walk remembers the blocks of each
-// level it found occupied and the level zero word it read last, so stepping
-// from cell to cell inside them reads nothing, and it leaves empty space in
-// blocks of two to sixty-four cells. A cell flagged exact is one opaque voxel
-// of its grid, so the ray stops at the cell itself instead of walking the
-// grid: with `any_hit` the hit names the distance and no material, and
-// otherwise the voxel's material and the face the ray entered the cell by as
-// well. The grid the ray starts on is always walked, from `self_origin`.
+// cell, stopping at the first hit. The walk remembers the blocks of sixteen
+// and of eight cells it found occupied, with their words, and the level zero
+// word it read last, so stepping from cell to cell inside them reads
+// nothing, and it leaves empty space in blocks of two to sixty-four cells:
+// an empty block of eight or of four beside one it remembers is told by the
+// word of the block over it, without a read. A cell flagged exact is one
+// opaque voxel of its grid, so the ray stops at the cell itself instead of
+// walking the grid: with `any_hit` the hit names the distance and no
+// material, and otherwise the voxel's material and the face the ray entered
+// the cell by as well. With `any_hit`, a cell of another grid than the one
+// the ray starts on whose centre lies in an opaque voxel stops the ray the
+// same way once it is WORLD_NEAR_CELLS from its origin: a turned or moving
+// body shades and occludes by its cells there, to within half a voxel, and
+// a ray through a heap of rubble walks none of its pieces. The grid the ray
+// starts on is always walked, from `self_origin`.
 fn world_trace_volume_hit(
     origin: vec3<f32>,
     self_origin: vec3<f32>,
@@ -467,6 +482,8 @@ fn world_trace_volume_hit(
     var open_coarse = vec3<i32>(-1);
     var open_middle = vec3<i32>(-1);
     var word_cell = vec3<i32>(-1);
+    var coarse_word = 0u;
+    var middle_word = 0u;
     var word = 0u;
     let max_steps = frame.world_dims.x + frame.world_dims.y + frame.world_dims.z;
     for (var i = 0u; i < max_steps; i++) {
@@ -477,34 +494,37 @@ fn world_trace_volume_hit(
         var block = 0;
         let coarse = cell >> vec3<u32>(4u);
         if (any(coarse != open_coarse)) {
-            if (world_level_word(3u, coarse) == 0u) {
+            let found = world_level_word(3u, coarse);
+            if (found == 0u) {
                 block = 16;
                 if (world_level_word(4u, cell >> vec3<u32>(5u)) == 0u) {
                     block = select(32, 64, world_level_word(5u, cell >> vec3<u32>(6u)) == 0u);
                 }
             } else {
                 open_coarse = coarse;
+                coarse_word = found;
             }
         }
         let middle = cell >> vec3<u32>(3u);
         if (block == 0 && any(middle != open_middle)) {
-            if (world_level_word(2u, middle) == 0u) {
+            if (!world_child_bit(coarse_word, middle)) {
                 block = 8;
             } else {
                 open_middle = middle;
+                middle_word = world_level_word(2u, middle);
             }
         }
         let fine = cell >> vec3<u32>(1u);
         if (block == 0 && any(fine != word_cell)) {
-            if (world_level_word(1u, cell >> vec3<u32>(2u)) == 0u) {
+            let quad = cell >> vec3<u32>(2u);
+            if (!world_child_bit(middle_word, quad)) {
                 block = 4;
+            } else if (!world_child_bit(world_level_word(1u, quad), fine)) {
+                block = 2;
             } else {
                 word = world_level_word(0u, fine);
                 word_cell = fine;
             }
-        }
-        if (block == 0 && word == 0u) {
-            block = 2;
         }
         if (block == 0) {
             let child = cell & vec3<i32>(1);
@@ -522,6 +542,10 @@ fn world_trace_volume_hit(
                     *closest = exact_cell_hit(g, cell, face, t * frame.voxel_size);
                     return true;
                 }
+                if (any_hit && (bits & 0x10000u) != 0u && g != self_grid && t > WORLD_NEAR_CELLS) {
+                    *closest = Hit(t * frame.voxel_size, NO_GRID, 0u, face);
+                    return true;
+                }
                 if (!any(cleared == vec4<u32>(g))) {
                     let start = select(origin, self_origin, g == self_grid);
                     var hit = empty_hit(t_max, g);
@@ -533,7 +557,7 @@ fn world_trace_volume_hit(
                 }
             }
         } else {
-            let lo = vec3<f32>((cell / block) * block);
+            let lo = vec3<f32>(cell & vec3<i32>(~(block - 1)));
             let hi = lo + f32(block);
             let t_out = max((lo - o) * inv, (hi - o) * inv);
             let exit_axis = min_axis(t_out);
@@ -660,10 +684,21 @@ fn world_trace_bricks(origin: vec3<f32>, direction: vec3<f32>, t_max: f32, close
     return found;
 }
 
-// The distance to the nearest hit along the ray, or `t_max` when nothing is hit.
+// The distance to the nearest hit along the ray, or `t_max` when nothing is
+// hit. It is the distance `world_trace_closest` finds, without the material
+// and face of what was hit: an exact cell of the volume stops the ray without
+// its grid being read.
 fn world_trace_first(origin: vec3<f32>, direction: vec3<f32>, t_max: f32, t_hit: ptr<function, f32>) -> bool {
-    var hit: Hit;
-    let found = world_trace_closest(origin, direction, t_max, &hit);
+    var hit = empty_hit(t_max, NO_GRID);
+    *t_hit = t_max;
+    if (frame.world_enabled == 0u) {
+        return false;
+    }
+    var found = world_trace_volume_hit(origin, origin, direction, t_max, NO_GRID, true, &hit);
+    if (frame.fallback_grid_count != 0u
+        && indexes_trace(origin, origin, direction, NO_GRID, false, false, &hit)) {
+        found = true;
+    }
     *t_hit = hit.t;
     return found;
 }

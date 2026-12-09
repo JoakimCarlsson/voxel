@@ -211,7 +211,12 @@ const DISSOLVE_LEVEL_MASK: u32 = 0x1FFu;
 const DISSOLVE_COMPLEMENT: u32 = 0x10000u;
 const DISSOLVE_NO_CAST: u32 = 0x20000u;
 const WORLD_CELL_EXACT: u32 = 0x80000000u;
-const WORLD_CELL_ID_MASK: u32 = 0x7FFFFFFFu;
+const WORLD_CELL_OPAQUE: u32 = 0x40000000u;
+const WORLD_CELL_ID_MASK: u32 = 0x3FFFFFFFu;
+// Cells from its origin within which a ray that asks only whether anything is
+// in the way still walks the grid of an inexact cell, and beyond which an
+// opaque cell stops it.
+const WORLD_NEAR_CELLS: f32 = 2.0;
 const PI: f32 = 3.14159265358979;
 
 fn face_normal(face: u32) -> vec3<f32> {

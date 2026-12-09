@@ -1,4 +1,9 @@
 //! WGSL sources and the assembly of a shader from shared parts.
+#![allow(
+    unsafe_code,
+    clippy::undocumented_unsafe_blocks,
+    reason = "the world shaders are the renderer's own and every loop in them ends, so they are compiled without the loop counters wgpu adds to untrusted ones"
+)]
 
 /// The frame block, grid records and camera helpers.
 pub const FRAME: &str = include_str!("../shaders/frame.wgsl");
@@ -58,9 +63,31 @@ pub const REPROJECT: &str = include_str!("../shaders/reproject.wgsl");
 pub const TONEMAP_CURVE: &str = include_str!("../shaders/tonemap_curve.wgsl");
 
 /// Creates a shader module from `parts` joined in order.
+///
+/// The module is compiled without the iteration counter wgpu adds to every
+/// loop of a shader it does not trust, which costs the ray walks close to
+/// half their time. Bounds checks stay on.
+///
+/// # Safety
+///
+/// This function is safe to call with the sources of this crate, and its
+/// unsafe block is sound for them: every loop in `shaders/` either counts an
+/// integer up to a bound read before it starts, clears one bit of a word per
+/// pass, or, in `dof_gather.wgsl`, grows a radius by at least
+/// `RADIUS_STEP / max_radius` toward a `max_radius` the renderer keeps finite,
+/// so none can run forever. A loop added to a shader must keep to that.
 pub fn module(device: &wgpu::Device, label: &str, parts: &[&str]) -> wgpu::ShaderModule {
-    device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(parts.join("\n").into()),
-    })
+    let checks = wgpu::ShaderRuntimeChecks {
+        force_loop_bounding: false,
+        ..wgpu::ShaderRuntimeChecks::checked()
+    };
+    unsafe {
+        device.create_shader_module_trusted(
+            wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(parts.join("\n").into()),
+            },
+            checks,
+        )
+    }
 }

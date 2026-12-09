@@ -16,11 +16,16 @@ shaders in WGSL. Everything here is internal. Games see only the
 ## Frame structure
 
 `Stage::render_frame` flattens the scene: the frame assembly in
-`voxel_scene::frame` decides what the `RenderFrame` holds. `WorldRenderer::render_to`
-uploads the frame and records every world pass into one command encoder, ending
-with the tone map into the output rectangle; `draw_overlays` then draws the
+`voxel_scene::frame` decides what the `RenderFrame` holds. `WorldRenderer::record_frame`
+uploads the frame and records every world pass, ending with the tone map into
+the output rectangle. It submits the passes that read nothing the frame before
+measures, from the world volume to the water, at once, and
+`WorldRenderer::submit_frame` submits the rest once the frame before is off the
+GPU (see [Presentation](#presentation)); `draw_overlays` then draws the
 interface over the same image in one render pass, before the frame is captured,
-when asked, and presented.
+when asked, and presented. The table lists the passes by what they produce;
+the fog, the clouds, the particles and the water are recorded ahead of the
+diffuse light, in the first of the two submissions.
 
 `voxel_render::Renderer` owns the `Gpu`, the swapchain of a window or an
 offscreen image, the `WorldRenderer` and the `UiPass`, and `Renderer::draw`
@@ -62,7 +67,7 @@ rays run from visible surfaces rather than from every grid.
 | # | Pass | Kind | Reads | Writes |
 | --- | --- | --- | --- | --- |
 | 1 | Upload | Host | `RenderFrame` | Frame uniforms, lights, grid table, voxels, palettes, cell indexes, smoke densities, visible grids |
-| 1b | World volume | Compute, 4x4x4 groups, 64 groups of 256 threads per grid on a rebuild or a splat | Grid table, voxels, palettes | World ids and occupancy, only where a grid changed |
+| 1b | World volume | Compute: `gather` and `downsample` in 4x4x4 groups over lists of boxes, `splat` in groups of 256 threads, one, eight or sixty-four a grid | Grid table, voxels, palettes | World ids and occupancy, only where a grid changed |
 | 1b2 | Sky light | Compute, 16x2x2 groups of one ray per thread, only while the ambient light is the sky's | World volume, cell indexes, group 0 | Sky light volume: the cells that entered a cascade, the cells around what the world volume patched, then a share of the cells of each |
 | 1c | Cloud shadow | Compute, 8x8 groups, 256x256, only with clouds enabled; the first frame also generates the cloud noise | Cloud noise, group 0 | Cloud shadow map |
 | 1d | Cover map | Compute, 8x8 groups, 256x256, only while wetness, puddles or snow are set or a field particle effect stops at cover | World volume, group 0 | Cover map |
@@ -73,14 +78,14 @@ rays run from visible surfaces rather than from every grid.
 | 4 | Denoise | Compute, 8x8 groups, half resolution | Noisy light, previous light history and metadata, G-buffer, group 0 | Current light history and metadata, denoised light |
 | 5b | Fog light | Compute, 8x8 groups, half resolution, only with fog enabled | G-buffer position, light clusters, world volume, group 0 | Noisy fog light and the reach of each ray |
 | 5c | Fog denoise | Compute, 8x8 groups, half resolution, only with fog enabled | Noisy fog light, previous fog history, G-buffer, group 0 | Current fog history, denoised fog light |
-| 5c2 | Clouds, march and resolve | Compute, 8x8 groups, half resolution, only with clouds enabled | Cloud noise, previous cloud history, group 0 | Cloud light and sky visibility, current history, resolved clouds |
+| 5c2 | Clouds: mask, march and resolve | Compute, 8x8 groups, half resolution, the mask one group per 8x8 cells; only with clouds enabled | G-buffer position, cloud noise, previous cloud history, group 0 | Cloud mask, cloud light and sky visibility, current history, resolved clouds |
 | 5d | Particle lighting | Compute, 64 particles per group, skips unlit particles | Sorted particles, density volume, sky light volume, group 0 | One SH lighting record per particle, or the sky share of an analytic one |
 | 5e | Particles | Vertex and fragment, own render pass; simulated particles of the `scene` layer, then each field effect's particles and impacts | Particle buffers, field records, cover map, G-buffer position, depth | Particle radiance and transmittance |
 | 5e2 | Reflections | Compute, 8x8 groups, half resolution | G-buffer position, surface and material, denoised light, previous reflection history, world volume, group 0 | What each pixel mirrors and how much of it shows, current reflection history |
 | 5e3 | Water | Vertex and fragment, own render pass against the G-buffer depth | Per-patch water columns, group 0 | Water surface and water flow images |
 | 5f | HDR composite | Compute, 8x8 groups, full resolution | Denoised light, reflections, denoised fog light, particles, water surface and flow, G-buffer, group 0 | Current HDR colour |
 | 5g | Glass resolve, disocclusion and temporal antialiasing | Compute, 8x8 groups, full resolution, three dispatches | Current HDR colour, glass tint and front light, previous colour and metadata, G-buffer, particles, group 0 | Resolved colour, disocclusion mask, current colour history and metadata |
-| 5h | Exposure meter | Compute, one 8x8 group, only in `Auto` exposure mode | Current HDR colour history, group 0 | Weighted brightness of five patches, mapped by the host and adopted by the next frame |
+| 5h | Exposure meter | Compute, one 8x8 group, only in `Auto` exposure mode, recorded behind the other passes once the reading of the frame before is in | Current HDR colour history, group 0 | Weighted brightness of five patches, mapped by the host and adopted by the next frame |
 | 5h2 | Motion blur | Compute, 8x8 groups, full resolution, only with motion blur enabled | Current HDR colour history, G-buffer position and surface, group 0 | Post colour |
 | 5h3 | Depth of field | Compute: the focus range as one 8x8 group when auto focus is enabled, then preparation and gather in 8x8 groups at full resolution, only with depth of field enabled | Post colour or current HDR colour history, G-buffer position, auto focus | Auto focus, DOF input, post colour |
 | 5i | Bloom | Compute, 8x8 groups, half resolution down to 1/32, then the streak at half resolution | Finished colour and bloom levels | Five downsample levels, four upsample levels and the bloom with its streak |
@@ -112,7 +117,7 @@ its grid's previous transform and the previous camera, then takes the
 previous frame's jitter, `prev_jitter`, back out and adds this frame's back
 in, so a still pixel maps exactly onto itself; sky pixels reproject by view
 direction. History is fetched with a Catmull-Rom filter over sixteen texels,
-kept within the range of the four around the position (`sharp_at` in
+kept within the range of the four around the position (`sharp_in` in
 `taa.wgsl`), with no surface test: a bilinear fetch softens the history a
 little every frame the image moves, until thin things such as a drain pipe
 fade into the wall behind them. It is clamped to the range of the current cross of five taps
@@ -348,6 +353,7 @@ for its usage on any device, so nothing is queried.
 | `fog_noisy` | `Rgba16Float`, half resolution | This frame's traced fog light, the reach of the ray in `a` |
 | `fog_history` pair | `Rgba16Float`, half resolution | The denoised fog light of this frame and the last, ping-pong by frame parity |
 | `fog_light` | `Rgba16Float`, half resolution | The denoised fog light the composite reads, the reach of the ray in `a` |
+| `cloud_mask` | `R32Uint`, one texel per 8x8 cells of the cloud images | One where a pixel under the tile shows sky |
 | `cloud_light`, `cloud_sky_visibility` | `Rgba16Float`, half resolution | This frame's cloud march |
 | `cloud_history_light`, `cloud_history_visibility` pairs | `Rgba16Float`, half resolution | Accumulated clouds, ping-pong by frame parity |
 | `cloud_resolved_light`, `cloud_resolved_visibility` | `Rgba16Float`, half resolution | The clouds the composite upsamples |
@@ -415,8 +421,8 @@ rebuilds it whenever the targets or the cloud noise are replaced. There are no p
 16-byte uniform in group 2, such as the bloom level's
 threshold, ceiling and mode or the cloud noise kind, and the motion blur and depth of field passes read
 the 32-byte `PostParams`. The world volume passes have a group 1 of their
-own: a uniform block per dispatch at a 256-byte dynamic offset, and the grid
-lists the gathers read.
+own: a uniform block per dispatch at a 256-byte dynamic offset, and the pass
+list of grids and boxes the dispatches work through.
 
 All grids live in one voxel buffer and one palette buffer, indexed through the
 grid table, so a shadow or occlusion ray started in one grid can hit any other.
@@ -427,8 +433,33 @@ carries what it held over on the GPU. A grid of 65536 voxels or more whose
 owner names the boxes of voxels written since the last frame
 (`frame::Grid::changed`, which the stage fills from
 `Grid::cells_changed_since`) has only those boxes written, and the occupancy
-bits of the bricks they touch redone, so a crater in a terrain chunk uploads
-the crater. Grids whose palettes hold the same materials read one palette
+bits of the bricks they touch redone and the stretch of occupancy words their
+layers take written, so a crater in a terrain chunk uploads the crater.
+
+The upload is in two parts (`GridStore::plan` and `GridStore::write`). The
+plan gives every grid its place and returns the records, which is all the
+rest of the upload needs; the write copies the voxels. When a frame has half
+a megabyte of voxels or more to copy, as when a blast makes hundreds of
+pieces, the write runs on a thread of its own beside the grid table, the
+world volume, the cell index and the culling, and is waited for before
+anything is submitted. The many small writes go through a staging belt
+(`wgpu::util::StagingBelt`) and not the queue, which makes a staging buffer
+for each. The occupancy bits of a grid whose boxes hold 4096 rows or more
+are redone on another thread while its voxels are written, since both read
+the same rows. From 1024 grids on, the grid table and the list of the grids
+in view, which follow from the records alone, are worked out on a thread
+beside the world volume and the cell index as well.
+
+The boxes of a large grid are not written as boxes when they hold 256 rows
+or more. A hole in a building changes a few dozen voxels in each of tens of
+thousands of rows: a write for every row costs more than the voxels it
+carries, and one write over all the rows sends megabytes that did not
+change. The changed voxels of each row are packed end to end instead
+(`grid_table::pack_rows`), four to a word, with a list of where each stretch
+of at most 256 words goes, and one compute pass (`voxel_scatter.wgsl`,
+`world::scatter`) puts them in place, a thread a stretch; rows whose words
+overlap or follow each other are one stretch, so no two stretches name the
+same word. Grids whose palettes hold the same materials read one palette
 between them: a palette is written when the first grid takes it and freed when
 the last lets go, so the fragments of a wall cost their voxels and no palette
 room of their own. Streaming grids in and out therefore costs the
@@ -522,7 +553,7 @@ Every secondary ray reaches grids through the world volume or the cell indexes
 and never by walking the grid table, so the half-way rule lives where those two
 are built. `volume::Tracker` gives a grid that does not cast an empty cell box
 and never names it a candidate, and marks the grid's box dirty on the frame its
-fade crosses one half, so the volume gains or loses it in one patch; `build`
+fade crosses one half, so the volume gains or loses it in one patch; `splat`
 and `gather` in `world_volume.wgsl` skip such a record as well.
 `FrameBuffers::indexed_members` leaves it out of the cell indexes, which are
 rebuilt when their layout changes. In a cross-fade whose fades add up to one,
@@ -808,27 +839,42 @@ voxel lets no light through. `cell_value` in `world_volume.wgsl` sets the top
 bit of such a cell's id, `WORLD_CELL_EXACT`, and a cell holds the highest value
 among the grids that cover it, so an exact one wins. A word of the lowest
 occupancy level holds a bit for each of the eight cells under it that is
-occupied and, eight bits up, a bit for each that is exact; the levels above
-hold one where anything lies under them. A ray that enters an exact cell has
+occupied and, eight bits up, a bit for each that is exact; a word of the
+levels above holds a bit for each of the eight cells of the level below that
+holds anything. A ray that enters an exact cell has
 hit that voxel, at the distance it entered the cell, so `world_trace_volume_hit`
 stops there instead of walking the grid with `trace_grid`: a shadow or ambient
 ray, which asks only whether anything is in the way, reads no id at all, and a
 ray that wants the hit reads the id and the voxel's material and turns the
 face it entered by into the grid's axes (`exact_cell_hit`). A cell that is not
 exact, of a turned or moving body or of glass, names its grid, which is walked
-as before. The walk remembers the blocks it found occupied and the last word
-of the lowest level, so the steps from cell to cell inside them read nothing.
+as before, with one exception. A cell whose centre lies in an opaque voxel
+carries `WORLD_CELL_OPAQUE`, and the lowest occupancy level a bit for it
+sixteen bits up; a ray that asks only whether anything is in the way stops at
+such a cell of another grid than the one it starts on once it is two cells
+(`WORLD_NEAR_CELLS`) from its origin, without walking the grid. A heap of
+rubble shades and occludes by its cells there, to within half a voxel, and a
+ray through it walks none of its pieces; next to its origin the grids are
+still walked, so contact shadows stay sharp. The walk remembers the blocks of sixteen and of eight cells it
+found occupied, with their words, and the last word of the lowest level, so
+the steps from cell to cell inside them read nothing, and an empty block of
+eight or of four cells beside one it remembers is told by the bit of the word
+over it (`world_child_bit`), without a read. Holding the word of every level
+the same way was tried and is slower: what a step costs is its branches more
+than its reads.
 A shadow ray starts in the empty cell in front of its surface, so exact cells
 need no offset for the grid the ray leaves, and a ledge shades the wall right
 under it.
 
 Grids whose bounds extend outside the volume are kept in a shadow cell index.
 The world volume is at most 1024 cells along an axis, so a scene larger
-than 102.4 m puts most of its grids here; a volume whose buffer would exceed
-the device's storage binding size is not used at all, and every grid goes
-through the index. `cell_index::build` buckets the
+than 102.4 m puts most of its grids here. A volume whose buffer would exceed
+the device's storage binding size keeps its ground and is lowered from the
+top, 32 cells at a time, until it fits (`Cells::fitted`); what lies above it
+goes through the index. `cell_index::build` buckets the
 grids' world bounds, grown by 0.2 m, into a uniform grid of cells 3.2 m wide
-(wider only to stay under 128 cells an axis) and writes it into the auxiliary
+(wider only to stay under 48 cells an axis, since the index is laid out and
+sent again in every frame in which a grid changes cell) and writes it into the auxiliary
 words: eight words of header holding the cell counts, the cell width, the
 origin and where the near index starts, then an offset and count per cell,
 then the grid indices.
@@ -884,33 +930,66 @@ that appeared marks its box, one that is gone marks the box it had, one whose
 [fade](#grid-fade) crossed one half marks its box as if it had appeared or
 gone, and one
 that took another place in the table marks its own, because the volume stores
-a cell's grid as its table index. Overlapping boxes are merged. For
+a cell's grid as its table index. For
 each box the `gather` entry point of `world_volume.wgsl` clears every cell and
 writes the highest id among the grids whose own box overlaps it and which hold
 a solid voxel at the cell's centre, and `downsample` then rebuilds only the
-matching boxes of each occupancy level. All of a frame's dispatches share one
-compute pass, each reading its box from a uniform slot at its own dynamic
-offset. A frame in which nothing moved touches the volume not at all, and
-neither does a grid that comes or goes outside it.
+matching boxes of each occupancy level. A frame in which nothing moved touches
+the volume not at all, and neither does a grid that comes or goes outside it.
+
+A grid of at most 32768 voxels, a fragment or a prop, is treated otherwise,
+so that thousands of pieces in flight cost the volume nothing. It keeps the
+cells it was written with while it stays within the cell of padding around
+them. Once it leaves them it is taken out of the volume, its cells cleared,
+and listed in the cell index instead (`Tracker::holds`), and it is written
+back when it has stayed within a cell of one place for three frames. A crumb
+of at most 512 voxels is not listed in the cell index while it is out of the
+volume (`FrameBuffers::indexed_members`): a blast throws thousands of them, a
+ray that crosses their cloud would try them one by one, and the shadow of a
+crumb in flight is not seen; it casts again once the volume holds it. A frame
+takes out and writes back 96 such grids at most, under the 128 boxes below,
+so their boxes are patched one by one; a grid that waits its turn to leave
+keeps its cells a few frames more, and one that waits to return is traced
+through the index meanwhile. The grids that touch a region are found through
+bins of 32 cells across the ground, not by trying every grid.
 
 An edited grid whose owner names the boxes of voxels that changed
 (`frame::Grid::changed`) marks the cells of those boxes and not its whole box,
 so a crater in a building dirties the crater. More than 128 boxes are united
 by the block of the volume their lowest corner lies in, blocks of 16 cells
 first and then of twice that until 128 are left, and boxes that touch are
-united while their union is at most half as large again as the two, so a
-cloud of debris does not chain into one box around all of it. A region is
-then filled the cheaper of two ways: `gather`, which costs its cells times
-the grids that touch it and suits the small box around a moving body, or a
-clear followed by `splat`, which writes every voxel of those grids and suits a
-large region full of fragments. `splat` and `build` give each grid 64
-workgroups, so a grid of millions of voxels is written by sixteen thousand
-threads and not by 256.
+united while their union has no more cells than the two together, which
+unites the box a body left with the one it entered and never adds work; a
+looser rule compounds until a cloud of debris is one box around all of it. A
+region is then filled the cheaper of two ways: `gather`, which costs its cells
+times the grids that touch it and suits the small box around a moving body, or
+a clear followed by `splat`, which writes every voxel of those grids and suits
+a large region full of fragments. A grid is splatted once however many regions
+name it, so a region counts a grid another region already splats as paid for.
+
+However many regions a frame patches, it records a handful of dispatches in
+one compute pass (`volume::plan`): one `gather` that clears the regions to be
+splatted, one that gathers the others, up to three `splat` dispatches and one
+`downsample` per occupancy level. Each works through a run of the pass list,
+a storage buffer beside the uniform block the dispatch reads at its own
+dynamic offset: the candidate grids of each gather, the grids of each splat,
+and tables of boxes, twelve words a box. A dispatch over boxes is laid out as
+rows of workgroups; a thread finds its box by a binary search of the
+workgroups before each box in its table and its cell from what is left
+(`box_cell`). A splat gives each grid one workgroup of 256 threads when it has
+under 16384 voxels, eight up to 262144 and sixty-four above, so a fragment of
+a few voxels does not start the sixteen thousand threads that write a
+building.
 
 The whole volume is rebuilt instead, by clearing the buffer and splatting every
-grid's voxels with `build`, on the first frame, when the buffer is
+grid's voxels the same way, on the first frame, when the buffer is
 replaced, when the volume's origin, size or enablement changes, and when
 filling the dirty regions would cost about as much as the rebuild.
+
+A grid is held by the volume, and kept out of the cell indexes, when its
+bounds lie inside the volume give or take a thousandth of a voxel
+(`volume::grid_fits`), so a slab laid out to end on a face of the volume is
+not traced through the index for the rounding of its origin.
 
 ## Denoise pass
 
@@ -993,17 +1072,36 @@ included; a swapchain that cannot be copied from yields an empty capture.
 
 wgpu orders every host write, `Queue::write_buffer` and `write_texture`, before
 the work submitted after it, so the renderer rewrites its buffers every frame
-without fences of its own. It waits on the GPU only for results it reads back.
-In `Auto` exposure the meter is copied into a mappable buffer and mapped
-asynchronously after the submit, and the next frame waits for the device until
-that mapping completes, which keeps one frame in flight. A profiled frame
+without fences of its own. `Renderer::draw` keeps one frame in flight: it
+uploads the frame and records every world pass first
+(`WorldRenderer::record_frame`), which needs nothing of the frame before and
+so runs while the GPU still draws it, then waits for that frame
+(`WorldRenderer::wait_for_frame`, which waits for the submission of its
+passes and nothing submitted since) and submits
+(`WorldRenderer::submit_frame`). Only what a frame takes from the one before
+is left for after the wait. In `Auto` exposure the meter is copied into a
+mappable buffer and mapped asynchronously after the submit; the next frame
+adopts the reading once the wait has completed that mapping, and then writes
+the frame block and the bloom thresholds, which hold the exposure, and records
+its own meter into a short second command buffer submitted behind the first.
+The GPU would stand idle while that is done, so the passes that read no
+exposure, the world volume, the sky light, the cloud shadow, the cover map,
+the primary rays, the light clusters, the fog, the clouds, the particles and
+the water, are submitted by `record_frame` itself, behind the frame before
+and with a frame block that holds the exposure as it stood: the GPU goes on
+with them the moment that frame is done, and the block is written again with
+the new exposure before the diffuse light, the reflections, the composite and
+what follows are submitted.
+A frame that builds the images anew, the first or one of another size, reads
+the meter before it does. A profiled frame
 writes a timestamp around every pass when the device offers timestamp queries,
 and its timestamps and ray counters are copied into one of three readback
 buffers that are collected a frame or two later without waiting.
 
 ## Composite
 
-The denoised light is upsampled per pixel from the 3x3 half-resolution samples
+The denoised light and the reflections are upsampled per pixel, in one walk
+(`upsampled` in `composite.wgsl`), from the 3x3 half-resolution samples
 around it. A sample counts only when it shares the pixel's surface, as in the
 denoiser, and is
 weighted by its distance in the half-resolution grid and by how far its
@@ -1127,7 +1225,16 @@ billowy at the top), is the noise composite. The density is
 cloud can be and the noise carves its billows everywhere inside it, not only at
 its rim.
 
-`cloud_march.wgsl` traces one ray per half-resolution pixel through
+`cloud_mask.wgsl` first marks the tiles of eight by eight cloud cells under
+which a pixel shows sky, a workgroup a tile. A cell with no marked tile among
+its own and the eight around it lies at least eight cells from the nearest
+sky: nothing the resolve or the composite reads for a pixel of sky comes from
+it, and the march leaves it clear, which is most of the image between
+buildings and all of it indoors. A still image is what marching every cell
+gives; sky that comes into view more than those eight cells from where sky
+was has no history yet and settles over the frames the resolve blends.
+
+`cloud_march.wgsl` traces one ray per half-resolution pixel that is left through
 the spherical shell between `bottom` and `bottom + thickness` over the 6360 km
 planet, out to 60 km, where the density has faded to zero. It takes 96 steps
 at the horizon down to 48 overhead, jittered per pixel and frame, and stops
@@ -1270,9 +1377,19 @@ shader is the concatenation of shared parts, `frame.wgsl` first, that
 header comment names the parts it needs before it. wgpu parses and validates
 the joined source with naga when the module is created and translates it to
 the backend's own shading language. Compute entry points are named `main`,
-except the `build`, `gather` and `downsample` entry points of
+except the `gather`, `splat` and `downsample` entry points of
 `world_volume.wgsl`; render pipelines name theirs, such as `vs_main` and
 `fs_main`.
+
+The world shaders are compiled with
+`Device::create_shader_module_trusted` and without the iteration counter wgpu
+adds to every loop of a shader it does not trust, which cost the ray walks
+close to half their time; bounds checks stay on. Every loop in `shaders/`
+therefore has to end by itself: it counts an integer up to a bound read
+before it starts, clears one bit of a word a pass, or, in `dof_gather.wgsl`,
+walks out to a radius the renderer keeps finite (`MAX_BLUR_RADIUS`). A loop
+added to a shader must keep to that, or the backend's compiler is free to
+make anything of it.
 
 Groups and bindings are written as `@group(g) @binding(b)` and storage
 formats are part of the WGSL type, as in
@@ -1282,6 +1399,14 @@ create, and wgpu rejects a pipeline whose shader disagrees with its layout.
 Two override constants are set when a pipeline is built: `ENCODE_SRGB` in
 `tonemap.wgsl` and `DECODE_SRGB` in `debug_lines.wgsl`, both from whether the
 target format is sRGB.
+
+The driver compiles the shaders that walk the world, the diffuse light, the
+composite, the reflections, the fog light, the cover map, the primary pass and
+the sky light update, for the better part of a second each when it has not
+kept them from an earlier run. `WorldRenderer::new` therefore builds the frame
+buffers, the pipelines and the particle, foliage and water passes side by
+side, and `Pipelines::new` each of those pipelines on a thread of its own, so
+a first start costs about the slowest of them rather than their sum.
 
 Binding 3 of the diffuse light pass's group 1 is the ray statistics buffer it adds
 its shadow and ambient ray and step counts to while `FrameUniforms::profile_rays`
@@ -1332,6 +1457,7 @@ world volume and grid traversal steps for it.
 | `fog_light.wgsl` | The light the fog scatters along each half-resolution view ray: one importance-sampled point and one shadow ray per light |
 | `fog_denoise.wgsl` | The spiral gather of the fog light over rays of like reach and the blend with its reprojected history |
 | `world_volume.wgsl` | Grid voxels into the world id volume, a box of ids gathered from the grids overlapping it, the exact flag of a cell, and one occupancy level, or a box of it, from the one below |
+| `voxel_scatter.wgsl` | The packed rows of an upload into the voxel buffer, a stretch of words a thread |
 | `trace.wgsl` | `trace_grid` over one grid, skipping empty bricks and blocks, and `trace_grid_bricks`, a brick at a time; `world_trace_any`, `world_trace_any_hit`, `world_trace_closest`, `world_trace_bricks` and `world_trace_first` over the world volume, stopping at its exact cells, and the shadow cell index |
 | `sky_light.wgsl` | The sky light volume at group 0, binding 11: cell addressing, the cascade lookups, `sky_light` and the bounce of a surface |
 | `sky_update.wgsl` | Traces the rays of the cells of the sky light volume and blends them in |
@@ -1341,7 +1467,8 @@ world volume and grid traversal steps for it.
 | `atmosphere.wgsl` | Atmospheric density, transmittance and single scattering |
 | `clouds.wgsl` | Cloud density, height profiles, weather and phase functions |
 | `cloud_noise.wgsl` | Tileable shape, detail and weather noise, generated once |
-| `cloud_march.wgsl` | Half-resolution cloud march and lighting |
+| `cloud_mask.wgsl` | The tiles of the cloud image that show sky |
+| `cloud_march.wgsl` | Half-resolution cloud march and lighting, of the cells with sky near them |
 | `cloud_resolve.wgsl` | Temporal accumulation of the clouds |
 | `cloud_shadow_pass.wgsl` | Cloud shadow map from the brightest sky light |
 | `ui.wgsl` | The interface pass: textured quads, glyphs and rounded fills and strokes |

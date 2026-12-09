@@ -116,12 +116,16 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   along the distance the body is expected to travel in the coming step, its
   velocity with the step's gravity times the step, then grown by a margin of
   an eighth of its extent, capped at 5 cm, and stretched three more steps of
-  travel ahead, so a fast body re-inserts its proxy once every few steps and
-  not every step. A proxy is only re-inserted when its tight box escapes the
-  fat one, and only moved proxies query for pairs. Static proxies query only
-  the rigid trees, so static pairs never exist. Shapes owned by the same rigid
-  body are filtered before creating contacts; compound bodies never collide
-  with themselves.
+  travel ahead, at most half its diagonal, so a fast body re-inserts its
+  proxy once every few steps and not every step. A debris shape pairs with
+  the static shapes alone, of which a larger box meets few more, so its box
+  is grown by a quarter of its diagonal and stretched eight steps ahead, at
+  most three diagonals: a crumb in flight or tumbling in place moves its
+  proxy a few times a second. A proxy is only re-inserted when its tight box
+  escapes the fat one, and only moved proxies query for pairs. Static proxies
+  query only the rigid trees, so static pairs never exist. Shapes owned by
+  the same rigid body are filtered before creating contacts; compound bodies
+  never collide with themselves.
 - **Narrowphase** runs box-box SAT on 15 axes with the previous separating
   axis tested first. A face contact clips the incident face against the
   reference face and keeps points closer than the speculative distance, placed
@@ -149,7 +153,13 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   kinematic voxel body is patched where it is, with `Static::patch_voxels`:
   its shape, proxy and contacts stay, the manifolds of the contacts near the
   changed cells are rebuilt and only the bodies near them are woken, so a
-  building chipped at one end leaves a pile asleep at the other. A dynamic
+  building chipped at one end leaves a pile asleep at the other. The rigid
+  shapes near the changed cells are found in the broadphase and their
+  contacts with the body looked up by pair, so chipping a building that
+  thousands of pieces lie on costs the few beside the chip. The collision
+  data also keeps one bit for every block of four cells cubed, set while a
+  cell of the block has an open face and kept up to date by a patch; a scan
+  asks it first and reads no row of a stretch that holds no surface. A dynamic
   body's shape is replaced, since its mass changes with it, and its contacts
   are made again. A body created from a
   [`VoxelBodyBlueprint`](api/voxel/voxel-body-blueprint.md) skips it: the
@@ -197,12 +207,11 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   sibling contact that does not exist yet is finished after the parallel
   narrowphase, in contact order. A voxel pair whose fat boxes overlap by more
   than 4096 cells of its finer grid, such as a large piece of a building on
-  the ground, is picked out first: when there are at most a quarter as many
-  such pairs as threads, they are scanned one at a time, in contact order,
-  with the scan of each spread over the threads; otherwise they are handed
-  out first, one to a thread, and the other pairs after them in blocks the
-  threads claim as they go, so that no thread draws a costly pair last while
-  the others wait. Of two voxel shapes, the scan walks the grid of more cells,
+  the ground, is set aside by the thread that meets it and scanned after the
+  others, largest first: the largest few, one for every four threads, one at
+  a time with the scan of each spread over the threads, and the rest handed
+  out one to a thread.
+  Of two voxel shapes, the scan walks the grid of more cells,
   unless one has more than 65536 cells and the stretches of surface rows the
   other has within its box are at least four times fewer: a falling tower
   beside a building walks the building's few rows there, not its own
@@ -224,7 +233,11 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   driven past the middle of a thin floor goes back up and not through. Before
   any cell is looked at, a test of the two bounding boxes answers whether a
   shape can sink into another at all, which makes the many poses a sweep tries
-  away from its target cheap.
+  away from its target cheap. A scan that walks 4096 cells or more of a grid
+  against another asks, for each block of four cells cubed, whether a surface
+  cell of the other grid lies within reach of it, once, from that grid's
+  surface map, and passes a block that has none: a large piece of which a
+  corner is near a building is walked at that corner.
 - **Solid grids.** A grid whose cells are all solid with one material knows
   it (`VoxelCollision::solid_box_material`) until a cell of it is written,
   and collides as its box: two such grids meet as two boxes, one manifold of
@@ -337,9 +350,13 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   requested SIMD width and runs complete substeps without global barriers.
   Overflow remains first and colours retain their order within every island.
   The partition is independent of thread count. Larger connected islands use
-  the global colour stages. The broadphase bounds check, pair
-  queries, pruning, the narrowphase, contact events and result storing run in
-  parallel over blocks and are merged in block order.
+  the global colour stages. The world tells the solver how many contacts its
+  largest awake island holds, and a solve with an island too large to batch
+  is not searched for small ones. The broadphase bounds check, pair
+  queries, pruning, the narrowphase, the expected motion of the bodies, the
+  copy of the awake bodies into the solver and of the solved poses back, the
+  list of the solver's contacts, contact events, the sleep timers and result
+  storing run in parallel over blocks and are merged in block order.
 - **Continuous collision.** After the solve, a body any point of which moved
   more than half its smallest half extent in the step, by its travel or its
   turn, is swept from where it started to where it ended against every static
@@ -351,8 +368,25 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   travel and its turn to the time of impact, and the speculative contact takes
   over on the next step. A voxel shape whose path, its turn included, holds no
   solid cell of a voxel target is passed without trying a pose, so a sweep
-  through the empty rooms of a building costs a box test. An ordinary body is
-  swept against static shapes only. A
+  through the empty rooms of a building costs a box test. The poses are first
+  tried at the shallowest depth that counts, which is all a sweep that meets
+  nothing costs; only one that sinks in somewhere looks at how deep the shape
+  started. The bodies that
+  moved fast are picked out first, in large blocks, and swept in small ones,
+  so a step in which nothing moved fast pays for the test alone. They are
+  swept heaviest first, by the solid cells of their voxel shapes: the sweep
+  of a wall takes hundreds of times as long as that of a crumb, and so the
+  threads each start on a heavy one and none is left to finish one alone
+  after the rest are done. What the sweeps find is applied in body order
+  whatever order they ran in. An ordinary
+  body is swept against static shapes only. A debris body is not posed
+  along its path: there are thousands of crumbs after a blast, a few cells
+  across each, and all one has to be kept from is going through a wall. A
+  ray is cast from the middle of each of its boxes along the travel, as far
+  as the travel and the reach of the box along it, and the crumb stops
+  where the leading face of its box has touched what the ray enters; one
+  whose leading face is already against a shape goes half the way that is
+  left to its middle, so it neither goes through nor hangs. A
   body marked as a bullet is swept after all the others against dynamic bodies
   as well, using its motion relative to the other body from that body's pose at
   the start of the step, so a fast shot cannot pass through a thin moving
@@ -532,6 +566,39 @@ The stress field, the flood fills and the pieces are computed by the crate
 the grid's `Damage`, asks `Fracture::analyze` what failed and which components
 held, and then creates the bodies, entities and handles for the pieces.
 
+The scene does not wait for a fracture. A pass notes the stress and the
+holes of its step and hands every damaged grid to a thread of the scene's
+own (`voxel_stage::analysis`, the thread `voxel fracture`), as a picture of
+the grid that shares its voxels until one of the two is written, and goes
+on. The thread carves the holes and works the fractures out, a building
+with its own work spread over up to six threads and small grids side by
+side, while the frames go on. The pass three steps later collects what it
+found and applies it: what a step breaks comes away three steps, a
+twentieth of a second, after it. The step that applies a fracture follows
+from the step the damage was done in and never from how long the thread
+took, so a run is the same at any thread count and on any machine; a pass
+that finds the thread still at work waits for it. A body whose fracture is
+being worked out takes no further damage meanwhile, so that the fracture is
+found in the grid it is applied to: the hits on it are kept where they
+struck the body, up to 512 of them, and the holes that reach it are kept
+for it, and both are added by the pass that applies its fracture, which
+starts the next. A grid a game writes while its fracture is on its way is
+analysed again by the pass that applies it.
+
+The thread also builds the collision data the fracture leaves behind, so
+that the step that applies it only hands it over. That of every piece is
+built from the piece's grid and weighed. That of what stays in the body is
+the data the body has with the cleared cells emptied
+(`VoxelCollision::clear`), which costs the cells that came away and reads
+no other. The collision data of a building is tens of megabytes, so it is
+not copied for every hole: a static body whose data is replaced
+(`Static::replace_voxels`, which keeps the shape, its contacts and the
+sleeping bodies away from the change as a patch in place does) hands the
+data it had back to the thread, which makes the data after the next
+fracture out of it by emptying the cells of the last two, and the two sets
+of data of a body take turns. Only the first fracture of a body copies its
+data, in parts on the threads of the analysis.
+
 `Fracture::analyze` costs what the damage and the shape of the grid call for,
 not the grid's volume. `Damage` only notes the impacts of a step. Their
 stress is worked out when the fracture is analysed, and only for impacts
@@ -559,17 +626,28 @@ cell of it is written. `Fracture::analyze` then does not search the whole of
 such a grid for what came loose. The failed cells are told apart into sites,
 cells within 12 of each other on every axis being one site, so a building
 hit at both ends in one step is searched around each hit and not across
-everything between them. The box of each site is grown by a margin of 6
+everything between them. There are up to 64 sites: a building that a rain
+of debris strikes in dozens of places keeps a small box around each, where
+fewer sites would unite far hits into boxes of millions of cells. The box of each site is grown by a margin of 6
 cells and what is left inside is grouped: a group that does not reach the
 outermost layer of its box lies wholly inside it and has come loose, and
 when the groups of a box that do reach it are one group, or a flood of the
 cells just outside the boxes finds them joined, they and everything outside
 are the group the body keeps. A box whose groups could not be shown to be
-joined is grown alone, to 16 and then 40 cells, and only when that does not
+joined is grown alone, to 16 and then 40 cells, while the boxes that stayed
+as they were keep the groups found in them and, once found joined, are not
+flooded again; only when that does not
 tell, as when a wall is cut in two, or when the boxes come to more than a
 quarter of the grid, is the whole grid searched. The flood visits at most
 one cell for every 256 of the grid, since a whole search reads rows a word
-at a time and is cheaper than a long flood. The groups, their order, the
+at a time and is cheaper than a long flood; it takes its cells nearest the
+boxes first from one queue a distance, in the order they came (`Frontier`),
+and only asks which box a cell lies in where the cell is in or beside one.
+A search of a box of four million cells or more, which a whole building is,
+cuts and joins the runs of the box in slabs of layers, a slab a thread up to
+eight, and then joins the slabs at their seams: a group is named by its
+first run whichever runs were joined first, so the groups are those one
+thread finds. The groups, their order, the
 retained one and the cells left are the same either way; a hit on a block of
 seven million cells costs the few thousand around the crater. A grid a game
 filled is searched whole the first time it breaks, which is also when

@@ -82,7 +82,10 @@ grid, so a game that makes many grids of one palette makes the first with
 `new` and the rest with this. A palette stays shared until it is written:
 `set_material` or `set_palette` on one grid copies the palette for that grid
 alone and the others keep theirs. A clone of a grid and the pieces destruction
-cuts from it share the palette of their source in the same way.
+cuts from it share the palette of their source in the same way. A clone
+shares the voxels of its source as well, until one of the two is written:
+taking a picture of a grid of millions of voxels costs nothing, and the
+first write to either copies them.
 
 ## Reading and writing
 
@@ -125,7 +128,12 @@ remembers the boxes of its latest 256 cell writes, uniting the oldest when
 there are more, and the physics collider and the renderer's copy of the grid
 are brought up to date inside those boxes instead of being rebuilt: a `set` or
 a small `fill` in a 256-cubed grid costs the rows it touched, not sixteen
-million cells. The answer is empty, and everything is rebuilt, when the
+million cells. Cells cleared together, as by a hole or a piece that came
+away, are told apart into up to 128 boxes, each within one tile of 16 rows by
+16 layers, so the boxes lie close around what changed whatever its shape.
+`fewer_boxes(boxes, most)` joins boxes into at most `most` that hold the same
+cells, for what costs a box more than it costs a cell. The answer is empty,
+and everything is rebuilt, when the
 version asked for is older than what the grid remembers or a write since then
 was not a box: `set_cells`, `set_material` and `set_palette`.
 

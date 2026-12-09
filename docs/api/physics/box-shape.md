@@ -29,7 +29,13 @@ two hold the same cells, whatever their material tables keep beyond the ids
 in use. `solid_box_material(&self)` returns the material of the grid when
 every cell is solid and has the same palette id, and `None` otherwise: such a
 grid is exactly its box and collides as one. Patching a cell empty or to another
-id clears it.
+id clears it. `clear(&mut self, runs)` empties stretches of cells, each the
+linear index of its first cell and the number of cells that follow along x,
+and leaves what `patch` leaves with those cells empty, without comparing a
+row to find them. `copy_with(&self, each)` is a clone whose cells are copied
+in parts as jobs of `each`, which runs the job it is handed for every index
+below the count it is handed, on whatever threads it has: the data of a
+building is tens of megabytes.
 
 `shape::Index` is `u32`, the position of a shape in its body's list.
 

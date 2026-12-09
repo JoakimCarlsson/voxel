@@ -211,59 +211,33 @@ fn orphan_light(px: vec2<i32>, position: vec3<f32>, surface: u32) -> vec4<f32> {
     return vec4<f32>(direct, ambient / ambient_weight);
 }
 
-// The filtered light at `px`, from the 3x3 half-resolution samples of the
-// same surface and plane: the direct light in `rgb` and the share of the
-// ambient light that arrives in `a`.
-fn upsampled_light(px: vec2<i32>, position: vec3<f32>, surface: u32) -> vec4<f32> {
-    let coord = vec2<f32>(px) * 0.5;
-    let nearest = vec2<i32>(round(coord));
-    let last = vec2<i32>(visibility_extent()) - 1;
-    let normal = surface_normal(surface);
-    let inverse_tolerance = 1.0 / (UPSAMPLE_PLANE_TOLERANCE * frame.voxel_size);
-    var sum = vec4<f32>(0.0);
-    var weight_sum = 0.0;
-    for(var y = -1; y <= 1; y++) {
-        for(var x = -1; x <= 1; x++) {
-            let tap = clamp(nearest + vec2<i32>(x, y), vec2<i32>(0), last);
-            let tap_pixel = representative_pixel(tap);
-            let tap_position = textureLoad(gbuffer_position, tap_pixel, 0);
-            if tap_position.w <= 0.0 {
-                continue;
-            }
-            let tap_surface = textureLoad(gbuffer_surface, tap_pixel, 0).x;
-            if !shares_surface(surface, normal, position, tap_surface, tap_position.xyz) {
-                continue;
-            }
-            let offset = vec2<f32>(tap) - coord;
-            let plane_distance = abs(dot(tap_position.xyz - position, normal));
-            let weight = exp(-2.0 * dot(offset, offset) - plane_distance * inverse_tolerance);
-            sum += textureLoad(light_filtered, tap, 0) * weight;
-            weight_sum += weight;
-        }
-    }
-    if weight_sum > 1e-6 {
-        return sum / weight_sum;
-    }
-    return orphan_light(px, position, surface);
+// What the half resolution passes found for a pixel.
+struct Upsampled {
+    light: vec4<f32>,
+    reflection: vec4<f32>,
 }
 
-// What the surface at `px` mirrors and how much of it shows, from the
-// matching half-resolution samples; all zero when none matches or the
-// surface does not reflect.
-fn upsampled_reflection(px: vec2<i32>, position: vec3<f32>, surface: u32) -> vec4<f32> {
+// The filtered light at `px` and what its surface mirrors, from the 3x3
+// half-resolution samples of the same surface and plane, which are weighed
+// once for both: the direct light in `rgb` of the light and the share of the
+// ambient light that arrives in `a`, and what the surface mirrors with how
+// much of it shows. Where no sample matches, the light is that of an orphan
+// and the reflection is all zero, as it is where the surface does not
+// reflect.
+fn upsampled(px: vec2<i32>, position: vec3<f32>, surface: u32) -> Upsampled {
     let coord = vec2<f32>(px) * 0.5;
     let nearest = vec2<i32>(round(coord));
     let last = vec2<i32>(visibility_extent()) - 1;
     let normal = surface_normal(surface);
     let inverse_tolerance = 1.0 / (UPSAMPLE_PLANE_TOLERANCE * frame.voxel_size);
-    var sum = vec4<f32>(0.0);
+    var light = vec4<f32>(0.0);
+    var reflection = vec4<f32>(0.0);
     var weight_sum = 0.0;
     for(var y = -1; y <= 1; y++) {
         for(var x = -1; x <= 1; x++) {
             let tap = clamp(nearest + vec2<i32>(x, y), vec2<i32>(0), last);
             let tap_pixel = representative_pixel(tap);
             let tap_position = textureLoad(gbuffer_position, tap_pixel, 0);
-            let tap_light = textureLoad(reflection_light, tap, 0);
             if tap_position.w <= 0.0 {
                 continue;
             }
@@ -274,14 +248,15 @@ fn upsampled_reflection(px: vec2<i32>, position: vec3<f32>, surface: u32) -> vec
             let offset = vec2<f32>(tap) - coord;
             let plane_distance = abs(dot(tap_position.xyz - position, normal));
             let weight = exp(-2.0 * dot(offset, offset) - plane_distance * inverse_tolerance);
-            sum += tap_light * weight;
+            light += textureLoad(light_filtered, tap, 0) * weight;
+            reflection += textureLoad(reflection_light, tap, 0) * weight;
             weight_sum += weight;
         }
     }
     if weight_sum > 1e-6 {
-        return sum / weight_sum;
+        return Upsampled(light / weight_sum, reflection / weight_sum);
     }
-    return vec4<f32>(0.0);
+    return Upsampled(orphan_light(px, position, surface), vec4<f32>(0.0));
 }
 
 struct GlassShade {
@@ -373,11 +348,12 @@ fn shade_glass_pixel(px: vec2<i32>, position: vec3<f32>, surface: u32) -> GlassS
 fn shade_surface(px: vec2<i32>, position: vec4<f32>, surface: u32) -> vec3<f32> {
     let albedo = textureLoad(gbuffer_albedo, px, 0);
     let normal = surface_normal(surface);
-    let light = upsampled_light(px, position.xyz, surface);
+    let found = upsampled(px, position.xyz, surface);
+    let light = found.light;
     let sky_share = sky_surface_light(position.xyz, normal);
     let arriving = light.rgb + frame.ambient * (light.a * sky_share) + CONSTANT_LIGHT;
     let color = albedo.rgb * (arriving + albedo.a);
-    let reflection = upsampled_reflection(px, position.xyz, surface);
+    let reflection = found.reflection;
     if reflection.a <= 0.0 {
         return color;
     }

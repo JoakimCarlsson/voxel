@@ -246,15 +246,30 @@ impl Stage {
         self.sim.interpolation
     }
 
-    /// The moving voxel bodies as boxes that stir particles.
-    pub(crate) fn particle_movers(&self) -> Vec<ParticleMover> {
+    /// The moving voxel bodies as boxes that stir particles, and whether each
+    /// grid, by its index, is that of a debris body.
+    ///
+    /// The crumbs of a blast are left out of the boxes: thousands of them
+    /// are in the air at once, each a few cells across, and what one of them
+    /// does to a puff of smoke is not seen. The caller leaves their grids
+    /// out of what the particles collide with for the same reason.
+    pub(crate) fn particle_movers(&self) -> (Vec<ParticleMover>, Vec<bool>) {
         let mut movers = Vec::new();
+        let mut crumbs: Vec<bool> = Vec::new();
         for &handle in self.sim.table.handles() {
             let Some(state) = self.sim.table.get(handle) else {
                 continue;
             };
             let (linear, angular) =
                 if let Some(body) = self.sim.world.find_rigid_body(rigid_of(state.rigid)) {
+                    if body.debris() {
+                        let index = state.grid.index as usize;
+                        if crumbs.len() <= index {
+                            crumbs.resize(index + 1, false);
+                        }
+                        crumbs[index] = true;
+                        continue;
+                    }
                     if !body.simulated() {
                         continue;
                     }
@@ -279,7 +294,7 @@ impl Stage {
             };
             movers.push(grid_mover(&entry.grid, linear, angular));
         }
-        movers
+        (movers, crumbs)
     }
 }
 

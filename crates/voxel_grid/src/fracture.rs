@@ -14,13 +14,13 @@
 //! that fall apart instead of one lump the shape of the hole.
 
 use std::cell::RefCell;
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::VecDeque;
 
 use voxel_math::{Vec3, select_max};
 
 use crate::damage::{Carved, Damage};
 use crate::grid::{Coord, Dims, Grid, VOXEL_SIZE_METERS, first_empty, first_solid};
+use crate::spread::{Alone, Spread, each_mut, gather};
 
 /// Which kind of group of a [`Fracture`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +98,12 @@ impl Component {
     pub const fn take_piece(&mut self) -> Option<Grid> {
         self.piece.take()
     }
+
+    /// The group as a grid with an identity pose; `None` once taken, and for
+    /// the group that stays in the source body.
+    pub const fn piece(&self) -> Option<&Grid> {
+        self.piece.as_ref()
+    }
 }
 
 /// A cell that failed.
@@ -156,6 +162,41 @@ impl Fracture {
         anchor_sides: bool,
         dynamic_source: bool,
     ) -> Option<Self> {
+        let anchors = Anchors {
+            below: anchor_below,
+            sides: anchor_sides,
+        };
+        Self::analyze_on(grid, damage, anchors, dynamic_source, &Alone)
+    }
+
+    /// Finds what [`Fracture::analyze`] finds, with the searches of large
+    /// boxes, the boxes of a fracture with many and the cutting of many
+    /// pieces run as jobs of `spread`. A group is anchored by a cell at or
+    /// below the layer `anchor_below` and, with `anchor_sides`, by a cell on
+    /// a vertical face of the grid.
+    pub fn analyze_spread(
+        grid: &Grid,
+        damage: &Damage,
+        (anchor_below, anchor_sides): (i32, bool),
+        dynamic_source: bool,
+        spread: &dyn Spread,
+    ) -> Option<Self> {
+        let anchors = Anchors {
+            below: anchor_below,
+            sides: anchor_sides,
+        };
+        Self::analyze_on(grid, damage, anchors, dynamic_source, spread)
+    }
+
+    /// Finds the fracture of a grid, as [`Fracture::analyze`] describes, with
+    /// its independent work run as jobs of `spread`.
+    fn analyze_on(
+        grid: &Grid,
+        damage: &Damage,
+        anchors: Anchors,
+        dynamic_source: bool,
+        spread: &dyn Spread,
+    ) -> Option<Self> {
         let cells = grid.cells();
         let dims = grid.dims();
         let mut failed_cells = Vec::new();
@@ -189,15 +230,11 @@ impl Fracture {
         crack(&mut debris, failed_cells.len());
         let sites = sites_of(&failed_cells);
         let held = RowsWithout::new(grid, &failed_cells);
-        let anchors = Anchors {
-            below: anchor_below,
-            sides: anchor_sides,
-        };
-        let mut failed = debris_groups(dims, &debris, &sites);
+        let mut failed = debris_groups(dims, &debris, &sites, spread);
         failed.retain(|group| group.count >= CRUMB_CELLS);
 
         let around = if grid.is_connected() || dims.volume() >= LOOK_AROUND_CELLS {
-            solid_around(grid, &held, &sites, anchors, dynamic_source)
+            solid_around(grid, &held, &sites, (anchors, dynamic_source), spread)
         } else {
             None
         };
@@ -212,7 +249,7 @@ impl Fracture {
                 };
                 let (solid, retained) = SEARCH.with_borrow_mut(|search| {
                     let bounds = (Coord { x: 0, y: 0, z: 0 }, whole);
-                    let mut solid = label(dims, &held, bounds, anchors, search);
+                    let mut solid = label(dims, &held, bounds, anchors, (search, spread));
                     let retained = retained_group(&solid, dynamic_source);
                     let skip = retained.filter(|&kept| solid[kept].count >= CRUMB_CELLS);
                     fill_runs(dims, search, &mut solid, skip);
@@ -243,7 +280,7 @@ impl Fracture {
             #[cfg(test)]
             around: looked_around,
         };
-        fracture.cut_pieces(grid);
+        fracture.cut_pieces(grid, spread);
         fracture.failed_mass = fracture.failed.iter().map(Component::mass).sum();
         Some(fracture)
     }
@@ -291,23 +328,42 @@ impl Fracture {
         source.mark_connected();
     }
 
+    /// The stretches of cells [`Fracture::retain_in`] clears, each the
+    /// linear index of its first cell and the number of cells that follow
+    /// each other along x; none when no group is retained.
+    pub fn cleared(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.cleared
+            .iter()
+            .filter(|_| self.retained.is_some())
+            .map(|run| (run.start, run.len))
+    }
+
     /// Cuts every group except the retained one out of the source as a grid,
-    /// and weighs it.
-    fn cut_pieces(&mut self, source: &Grid) {
+    /// and weighs it. From [`SPREAD_PIECES`] groups on they are cut as jobs
+    /// of `spread`.
+    fn cut_pieces(&mut self, source: &Grid, spread: &dyn Spread) {
         let retained = self.retained;
-        for (index, component) in self.solid.iter_mut().enumerate() {
-            if retained != Some(index) {
-                component.mass = mass_of(source, &component.runs);
-                component.piece =
-                    Some(source.extract(&component.runs, component.min, component.max));
-            }
-        }
-        for component in &mut self.failed {
+        let cut = |component: &mut Component| {
             component.mass = mass_of(source, &component.runs);
             component.piece = Some(source.extract(&component.runs, component.min, component.max));
-        }
+        };
+        let spread: &dyn Spread = if self.solid.len() + self.failed.len() < SPREAD_PIECES {
+            &Alone
+        } else {
+            spread
+        };
+        each_mut(spread, &mut self.solid, |index, component| {
+            if retained != Some(index) {
+                cut(component);
+            }
+        });
+        each_mut(spread, &mut self.failed, |_, component| cut(component));
     }
 }
+
+/// Groups of a fracture from which they are cut out of the source as
+/// separate jobs.
+const SPREAD_PIECES: usize = 32;
 
 /// Cells below which a group that leaves its source is pulverised instead of
 /// becoming a piece.
@@ -337,6 +393,7 @@ fn pulverise_crumbs(
         return (solid, retained);
     }
     let cells = grid.cells();
+    let sorted = failed.len();
     let mut kept = Vec::with_capacity(solid.len());
     let mut kept_retained = None;
     for (index, group) in solid.into_iter().enumerate() {
@@ -356,7 +413,19 @@ fn pulverise_crumbs(
         }
         kept.push(group);
     }
-    failed.sort_unstable_by_key(|cell| grid.index_of(cell.coord));
+    let place = |cell: &FailedCell| grid.index_of(cell.coord);
+    let mut crumbs = failed.split_off(sorted);
+    crumbs.sort_unstable_by_key(place);
+    let before = std::mem::take(failed);
+    failed.reserve(before.len() + crumbs.len());
+    let mut crumbs = crumbs.into_iter().peekable();
+    for cell in before {
+        while let Some(crumb) = crumbs.next_if(|crumb| place(crumb) < place(&cell)) {
+            failed.push(crumb);
+        }
+        failed.push(cell);
+    }
+    failed.extend(crumbs);
     (kept, kept_retained)
 }
 
@@ -491,9 +560,24 @@ fn highest(a: Coord, b: Coord) -> Coord {
     }
 }
 
-/// Cells the box of the failed cells is grown by on every side to look for
-/// the pieces that came loose, from the first try to the last.
-const AROUND_MARGINS: [u32; 3] = [6, 16, 40];
+/// The tries a box of failed cells is given to tell what came loose around
+/// it, from the first to the last: the cells it is grown by on every side,
+/// and whether the floods that look for the ways between its groups may go
+/// on as far as [`JOIN_BUDGET_PER_MARGIN`] lets them. The first tries are
+/// short of patience: a flood costs far more a cell than the search of a
+/// box does, so a way that is not found at once is looked for in a larger
+/// box first, where it mostly lies, and only the ways that box does not
+/// hold either are followed all the way. The widest margin is left to the
+/// patient tries: several boxes that wide are soon too large a share of the
+/// grid together.
+const AROUND_TRIES: [(u32, bool); 5] = [(6, false), (16, false), (6, true), (16, true), (40, true)];
+
+/// Cells of a box for each cell the floods of the box may visit in a try
+/// that is short of patience.
+const QUICK_SHARE: usize = 32;
+
+/// Fewest cells the floods of a box may visit.
+const LEAST_JOIN_BUDGET: usize = 512;
 
 /// The groups a fracture leaves, found around the failed cells alone.
 struct Around {
@@ -515,7 +599,7 @@ type Site = (Coord, Coord);
 const SITE_GAP: u32 = 12;
 
 /// Most sites the failed cells of a fracture are told apart into.
-const MAXIMUM_SITES: usize = 16;
+const MAXIMUM_SITES: usize = 64;
 
 /// Whether a cell lies in a box.
 const fn holds(site: &Site, at: Coord) -> bool {
@@ -604,24 +688,42 @@ fn sites_of(failed: &[FailedCell]) -> Vec<Site> {
 
 /// The groups of the failed cells that come away as debris, in the order of
 /// their first cells. `sites` are the boxes of the failed cells; no group
-/// spans two of them, so the groups are found a box at a time.
-fn debris_groups(dims: Dims, debris: &[FailedCell], sites: &[Site]) -> Vec<Component> {
-    let mut groups = Vec::new();
-    let mut inside: Vec<FailedCell> = Vec::new();
-    for site in sites {
-        inside.clear();
-        inside.extend(debris.iter().filter(|cell| holds(site, cell.coord)));
+/// spans two of them, so the groups are found a box at a time, the boxes as
+/// jobs of `spread` when there are several and at least [`SPREAD_DEBRIS`]
+/// cells of debris.
+fn debris_groups(
+    dims: Dims,
+    debris: &[FailedCell],
+    sites: &[Site],
+    spread: &dyn Spread,
+) -> Vec<Component> {
+    let within = |site: &Site, spread: &dyn Spread| {
+        let inside: Vec<FailedCell> = debris
+            .iter()
+            .filter(|cell| holds(site, cell.coord))
+            .copied()
+            .collect();
         if inside.is_empty() {
-            continue;
+            return Vec::new();
         }
         let broken = BoxOf::new(&inside, *site);
-        groups.extend(components(dims, &broken, *site, Anchors::NONE));
-    }
+        components(dims, &broken, *site, Anchors::NONE, spread)
+    };
+    let found: Vec<Vec<Component>> = if sites.len() > 1 && debris.len() >= SPREAD_DEBRIS {
+        gather(spread, sites.len(), |site| within(&sites[site], &Alone))
+    } else {
+        sites.iter().map(|site| within(site, spread)).collect()
+    };
+    let mut groups: Vec<Component> = found.into_iter().flatten().collect();
     if sites.len() > 1 {
         groups.sort_by_key(|group| group.runs.first().map_or(usize::MAX, |run| run.start));
     }
     groups
 }
+
+/// Cells of debris from which the boxes of a fracture with several are
+/// searched for its groups as separate jobs.
+const SPREAD_DEBRIS: usize = 4096;
 
 /// Hands `visit` the stretches of the cells from `first` through `last` of
 /// the row `y`, `z` that lie in none of the boxes, in ascending order, until
@@ -791,6 +893,148 @@ impl CellBits {
     }
 }
 
+/// The cells a flood has yet to spread from, taken nearest the boxes first
+/// and, of those as near, in the order they were added: what a heap ordered
+/// by distance and then by age gives, without its sifting, since the
+/// distances are a few small numbers.
+#[derive(Default)]
+struct Frontier {
+    /// The waiting cells by their distance from the boxes, each with its
+    /// place in the grid.
+    rings: Vec<VecDeque<(usize, Coord)>>,
+    /// No ring nearer the boxes than this one holds a cell.
+    nearest: usize,
+}
+
+impl Frontier {
+    /// Forgets every waiting cell.
+    fn clear(&mut self) {
+        for ring in &mut self.rings {
+            ring.clear();
+        }
+        self.nearest = 0;
+    }
+
+    /// Adds the cell `cell`, which lies at `at`, `distance` cells from the
+    /// boxes.
+    fn push(&mut self, distance: u32, cell: usize, at: Coord) {
+        let ring = distance as usize;
+        if self.rings.len() <= ring {
+            self.rings.resize_with(ring + 1, VecDeque::new);
+        }
+        self.rings[ring].push_back((cell, at));
+        self.nearest = self.nearest.min(ring);
+    }
+
+    /// Takes the next cell with its distance from the boxes and its place.
+    fn pop(&mut self) -> Option<(u32, usize, Coord)> {
+        while let Some(ring) = self.rings.get_mut(self.nearest) {
+            if let Some((cell, at)) = ring.pop_front() {
+                return Some((self.nearest as u32, cell, at));
+            }
+            self.nearest += 1;
+        }
+        None
+    }
+}
+
+/// The boxes of a fracture as one of them sees them: nearest first, so that
+/// how far a cell near that box lies from every box is told by the few
+/// boxes near it and not by a pass over them all.
+struct Near<'a> {
+    /// The boxes.
+    sites: &'a [Site],
+    /// The boxes by the cells between each and the box they are seen from,
+    /// that box first, nearest first, with those cells.
+    order: Vec<(u32, usize)>,
+}
+
+/// The cells from `value` to the stretch from `first` through `last`.
+const fn beyond(value: u32, first: u32, last: u32) -> u32 {
+    first.saturating_sub(value) + value.saturating_sub(last)
+}
+
+/// The cells from a place to a box, summed over the axes; zero inside it.
+const fn cells_to(site: &Site, at: Coord) -> u32 {
+    let (low, high) = site;
+    beyond(at.x, low.x, high.x) + beyond(at.y, low.y, high.y) + beyond(at.z, low.z, high.z)
+}
+
+impl<'a> Near<'a> {
+    /// The boxes of `sites` as the box `home` sees them.
+    fn new(sites: &'a [Site], home: usize) -> Self {
+        let (low, high) = sites[home];
+        let apart = |first: u32, last: u32, other_first: u32, other_last: u32| {
+            other_first.saturating_sub(last) + first.saturating_sub(other_last)
+        };
+        let mut order: Vec<(u32, usize)> = sites
+            .iter()
+            .enumerate()
+            .filter(|&(index, _)| index != home)
+            .map(|(index, (other_low, other_high))| {
+                let gap = apart(low.x, high.x, other_low.x, other_high.x)
+                    + apart(low.y, high.y, other_low.y, other_high.y)
+                    + apart(low.z, high.z, other_low.z, other_high.z);
+                (gap, index)
+            })
+            .collect();
+        order.sort_unstable();
+        order.insert(0, (0, home));
+        Self { sites, order }
+    }
+
+    /// The cells from a place to the nearest box, summed over the axes; zero
+    /// inside a box. A box that lies further from the first box than the
+    /// place does, by at least the least found so far, is no nearer and is
+    /// not looked at, nor is any box after it.
+    fn outside(&self, at: Coord) -> u32 {
+        let mut boxes = self.order.iter();
+        let Some(&(_, home)) = boxes.next() else {
+            return 0;
+        };
+        let from_home = cells_to(&self.sites[home], at);
+        let mut least = from_home;
+        for &(gap, site) in boxes {
+            if gap >= from_home.saturating_add(least) {
+                break;
+            }
+            least = least.min(cells_to(&self.sites[site], at));
+        }
+        least
+    }
+
+    /// The box that holds a place, when one does.
+    fn holding(&self, at: Coord) -> Option<&'a Site> {
+        let mut boxes = self.order.iter();
+        let &(_, home) = boxes.next()?;
+        let from_home = cells_to(&self.sites[home], at);
+        if from_home == 0 {
+            return self.sites.get(home);
+        }
+        for &(gap, site) in boxes {
+            if gap > from_home {
+                break;
+            }
+            if holds(&self.sites[site], at) {
+                return self.sites.get(site);
+            }
+        }
+        None
+    }
+}
+
+/// What a search of one box around failed cells found, kept while the boxes
+/// of a fracture are grown so that a box that stays as it is is not searched
+/// again.
+struct Searched {
+    /// The box.
+    site: Site,
+    /// The groups of what held inside it, in the order of their first cells.
+    groups: Vec<Component>,
+    /// Whether the groups that reach its outermost layer were found joined.
+    joined: bool,
+}
+
 /// Cells a search for the way from one group to another may visit for each
 /// cell of the margin the groups were found in.
 const JOIN_BUDGET_PER_MARGIN: usize = 5000;
@@ -825,22 +1069,29 @@ const JOIN_BUDGET_SHARE: usize = 256;
 /// nearest the boxes first, since a way from one group to another seldom
 /// strays far from them. Most groups are the leg of a table or the end of a
 /// beam that a box cut off from the floor or wall it stands on just outside,
-/// and meet it after a few cells. Returns the first box in which a group is
-/// not joined to the largest of that box, or in which a flood has visited
-/// more cells than the margin of the box, from `margins`, allows without
-/// finding out; nothing when the groups of every box are joined.
+/// and meet it after a few cells. A box that `proven` marks was found joined
+/// by an earlier search of the same box, which holds whatever the other
+/// boxes have become since, and is not searched again. Returns the boxes in
+/// which a group is not joined to the largest of that box, or in which a
+/// flood has visited more cells than the box is allowed, from `budgets`,
+/// without finding out; none when the groups of every box are joined.
+///
+/// The boxes are flooded as jobs of `spread`, each as far as it is allowed
+/// by itself. The cells the floods of a fracture may visit together are
+/// then dealt out box by box in order: a box whose flood visited more than
+/// was left for it counts as not found out.
 fn joined_outside(
     grid: &Grid,
     held: &RowsWithout<'_>,
     (groups, homes): (&[Component], &[usize]),
-    reaches: &[bool],
-    (sites, margins): (&[Site], &[u32]),
-) -> Option<usize> {
+    (reaches, proven): (&[bool], &[bool]),
+    (sites, budgets): (&[Site], &[usize]),
+    spread: &dyn Spread,
+) -> Vec<usize> {
     let dims = grid.dims();
     let count = dims.volume();
     let (width, layer) = (dims.x as usize, dims.x as usize * dims.y as usize);
     let raw = grid.cells();
-    let in_box = |at: Coord| sites.iter().any(|site| holds(site, at));
     let edge_cells = |index: usize, visit: &mut dyn FnMut(usize)| {
         let (low, high) = sites[homes[index]];
         for run in &groups[index].runs {
@@ -866,42 +1117,28 @@ fn joined_outside(
             group.runs.get(at).is_some_and(|run| run.start <= cell)
         })
     };
-    let outside = |at: Coord| {
-        let beyond = |value: u32, first: u32, last: u32| {
-            first.saturating_sub(value) + value.saturating_sub(last)
-        };
-        sites
-            .iter()
-            .map(|(low, high)| {
-                beyond(at.x, low.x, high.x)
-                    + beyond(at.y, low.y, high.y)
-                    + beyond(at.z, low.z, high.z)
-            })
-            .min()
-            .unwrap_or(0)
-    };
-    let mut queue: BinaryHeap<Reverse<(u32, u64, usize)>> = BinaryHeap::new();
-    let mut pushed = 0_u64;
-    let mut left = count / JOIN_BUDGET_SHARE;
-    for (home, &margin) in margins.iter().enumerate() {
-        let members: Vec<usize> = (0..groups.len())
+    let total = count / JOIN_BUDGET_SHARE;
+    let members_of = |home: usize| -> Vec<usize> {
+        (0..groups.len())
             .filter(|&index| homes[index] == home && reaches[index])
-            .collect();
+            .collect()
+    };
+    let flood = |home: usize| -> (bool, usize) {
+        let members = members_of(home);
         let Some(&kept) = members
             .iter()
             .max_by_key(|&&index| (groups[index].count, usize::MAX - index))
         else {
-            continue;
+            return (true, 0);
         };
-        if members.len() < 2 {
-            continue;
-        }
+        let near = Near::new(sites, home);
+        let mut queue = Frontier::default();
         let mut target = CellBits::new(count);
-        edge_cells(kept, &mut |cell| target.set(cell));
         let mut visited = CellBits::new(count);
+        edge_cells(kept, &mut |cell| target.set(cell));
         let mut taken = vec![false; groups.len()];
-        let mut budget = (margin as usize * JOIN_BUDGET_PER_MARGIN).min(left);
-        left -= budget;
+        let allowed = budgets[home].min(total);
+        let mut budget = allowed;
         for &index in &members {
             if index == kept || taken[index] {
                 continue;
@@ -910,13 +1147,15 @@ fn joined_outside(
             taken[index] = true;
             edge_cells(index, &mut |cell| {
                 visited.set(cell);
-                pushed += 1;
-                queue.push(Reverse((0, pushed, cell)));
+                queue.push(0, cell, grid.coord_of(cell));
             });
             let mut met = false;
-            'flood: while let Some(Reverse((_, _, cell))) = queue.pop() {
-                let at = grid.coord_of(cell);
-                let inside = sites.iter().find(|site| holds(site, at));
+            'flood: while let Some((distance, cell, at)) = queue.pop() {
+                let inside = if distance == 0 {
+                    near.holding(at)
+                } else {
+                    None
+                };
                 let beside = [
                     (at.x > 0).then(|| (cell - 1, Coord { x: at.x - 1, ..at })),
                     (at.x + 1 < dims.x).then(|| (cell + 1, Coord { x: at.x + 1, ..at })),
@@ -932,7 +1171,7 @@ fn joined_outside(
                     let enters = match inside {
                         Some(site) if holds(site, place) => continue,
                         Some(_) => false,
-                        None => in_box(place),
+                        None => distance == 1 && near.outside(place) == 0,
                     };
                     if enters && target.holds(next) {
                         met = true;
@@ -961,30 +1200,44 @@ fn joined_outside(
                         edge_cells(found, &mut |edge| {
                             if edge != next && !visited.holds(edge) {
                                 visited.set(edge);
-                                pushed += 1;
-                                queue.push(Reverse((0, pushed, edge)));
+                                queue.push(0, edge, grid.coord_of(edge));
                             }
                         });
-                        pushed += 1;
-                        queue.push(Reverse((0, pushed, next)));
+                        queue.push(0, next, place);
                         continue;
                     }
                     if budget == 0 {
-                        return Some(home);
+                        return (false, allowed);
                     }
                     budget -= 1;
                     visited.set(next);
-                    pushed += 1;
-                    queue.push(Reverse((outside(place), pushed, next)));
+                    queue.push(near.outside(place), next, place);
                 }
             }
             if !met {
-                return Some(home);
+                return (false, allowed - budget);
             }
         }
-        left += budget;
+        (true, allowed - budget)
+    };
+    let flooded: Vec<usize> = (0..budgets.len())
+        .filter(|&home| !proven[home] && members_of(home).len() >= 2)
+        .collect();
+    let found: Vec<(bool, usize)> = if flooded.len() > 1 {
+        gather(spread, flooded.len(), |at| flood(flooded[at]))
+    } else {
+        flooded.iter().map(|&home| flood(home)).collect()
+    };
+    let mut left = total;
+    let mut unjoined = Vec::new();
+    for (&home, (joined, visited)) in flooded.iter().zip(found) {
+        if !joined || visited > budgets[home].min(left) {
+            unjoined.push(home);
+        } else {
+            left -= visited;
+        }
     }
-    None
+    unjoined
 }
 
 /// Finds the groups a fracture leaves by looking only around the failed
@@ -1000,10 +1253,11 @@ fn joined_outside(
 /// found to be joined outside the boxes, they and all that lies outside the
 /// boxes are one group, the one the source keeps.
 ///
-/// When that is not found out, larger margins are tried, at most
+/// When that is not found out, the tries of [`AROUND_TRIES`] follow, at most
 /// [`AROUND_ROUNDS`] times. A box in which the groups could not be shown to
-/// be joined is grown alone, so a hit beside something that hangs by a long
-/// way round does not widen the search around every other hit of the step.
+/// be joined goes on to its next try alone, so a hit beside something that
+/// hangs by a long way round does not widen the search around every other
+/// hit of the step.
 /// `None` when no margin tells: when the boxes are too large a share of the
 /// grid, when no group reaches an outermost layer, when two that do are not
 /// joined or the search for their join gave up, and when the group that
@@ -1014,14 +1268,20 @@ fn solid_around(
     grid: &Grid,
     held: &RowsWithout<'_>,
     sites: &[Site],
-    anchors: Anchors,
-    dynamic_source: bool,
+    (anchors, dynamic_source): (Anchors, bool),
+    spread: &dyn Spread,
 ) -> Option<Around> {
     let mut steps = vec![0_usize; sites.len()];
+    let mut searched: Vec<Searched> = Vec::new();
     for _ in 0..AROUND_ROUNDS {
-        let margins: Vec<u32> = steps.iter().map(|&step| AROUND_MARGINS[step]).collect();
-        let unjoined = match solid_within(grid, held, (sites, &margins), (anchors, dynamic_source))
-        {
+        let tries: Vec<(u32, bool)> = steps.iter().map(|&step| AROUND_TRIES[step]).collect();
+        let unjoined = match solid_within(
+            grid,
+            held,
+            (sites, &tries),
+            (anchors, dynamic_source),
+            (&mut searched, spread),
+        ) {
             Ok(found) => return Some(found),
             Err(unjoined) => unjoined,
         };
@@ -1031,8 +1291,8 @@ fn solid_around(
         let mut exhausted = false;
         for site in unjoined {
             steps[site] += 1;
-            if steps[site] >= AROUND_MARGINS.len() {
-                steps[site] = AROUND_MARGINS.len() - 1;
+            if steps[site] >= AROUND_TRIES.len() {
+                steps[site] = AROUND_TRIES.len() - 1;
                 exhausted = true;
             }
         }
@@ -1043,9 +1303,9 @@ fn solid_around(
     None
 }
 
-/// Times the boxes of a fracture are searched with some of them grown before
-/// the whole grid is searched instead.
-const AROUND_ROUNDS: usize = 4;
+/// Times the boxes of a fracture are searched with some of them on their
+/// next try before the whole grid is searched instead.
+const AROUND_ROUNDS: usize = AROUND_TRIES.len() + 1;
 
 /// Cells of a grid from which a fracture looks for the groups around the
 /// failed cells first even when the grid does not remember being one group:
@@ -1059,21 +1319,27 @@ const LOOK_AROUND_CELLS: usize = 1 << 22;
 const AROUND_SHARE: usize = 4;
 
 /// Looks for the groups a fracture leaves in the boxes of the failed cells,
-/// each grown by its margin of `margins`, as [`solid_around`] describes.
-/// Grown boxes that overlap or touch are united first.
+/// each grown by the margin of its try of `tries`, as [`solid_around`]
+/// describes. Grown boxes that overlap or touch are united first. `searched`
+/// holds what the last try found in each of its boxes: a box that is the
+/// same now takes its groups from there, and is not searched for joins again
+/// once it was found joined; a try that could not tell leaves what it found
+/// there.
 ///
 /// # Errors
 ///
 /// The sites whose box holds groups that could not be shown to be joined,
-/// which are worth a larger margin on their own; no sites when nothing can
+/// which are worth their next try on their own; no sites when nothing can
 /// be told for another reason, such as boxes that are together more than one
 /// in [`AROUND_SHARE`] of the grid.
 fn solid_within(
     grid: &Grid,
     held: &RowsWithout<'_>,
-    (sites, margins): (&[Site], &[u32]),
+    (sites, tries): (&[Site], &[(u32, bool)]),
     (anchors, dynamic_source): (Anchors, bool),
+    (searched, spread): (&mut Vec<Searched>, &dyn Spread),
 ) -> Result<Around, Vec<usize>> {
+    let margins: Vec<u32> = tries.iter().map(|&(margin, _)| margin).collect();
     let dims = grid.dims();
     let end = Coord {
         x: dims.x - 1,
@@ -1082,7 +1348,7 @@ fn solid_within(
     };
     let mut grown: Vec<Site> = sites
         .iter()
-        .zip(margins)
+        .zip(&margins)
         .map(|(&(low, high), &margin)| {
             (
                 Coord {
@@ -1100,9 +1366,18 @@ fn solid_within(
         .collect();
     let mut members: Vec<Vec<usize>> = (0..sites.len()).map(|site| vec![site]).collect();
     unite_near(&mut grown, &mut members, 1);
-    let reach: Vec<u32> = members
+    let budgets: Vec<usize> = members
         .iter()
-        .map(|sites| sites.iter().map(|&site| margins[site]).max().unwrap_or(0))
+        .zip(&grown)
+        .map(|(sites, grown)| {
+            let reach = sites.iter().map(|&site| margins[site]).max().unwrap_or(0);
+            let full = reach as usize * JOIN_BUDGET_PER_MARGIN;
+            if sites.iter().any(|&site| tries[site].1) {
+                full
+            } else {
+                full.min((cells_in(grown) / QUICK_SHARE).max(LEAST_JOIN_BUDGET))
+            }
+        })
         .collect();
     let cells_within: usize = grown.iter().map(cells_in).sum();
     if cells_within * AROUND_SHARE > dims.volume() {
@@ -1111,7 +1386,32 @@ fn solid_within(
     let mut groups: Vec<Component> = Vec::new();
     let mut homes: Vec<usize> = Vec::new();
     let mut reaches: Vec<bool> = Vec::new();
-    for (home, &(low, high)) in grown.iter().enumerate() {
+    let mut proven: Vec<bool> = Vec::new();
+    let known: Vec<Option<Searched>> = grown
+        .iter()
+        .map(|site| {
+            searched
+                .iter()
+                .position(|found| found.site == *site)
+                .map(|at| searched.swap_remove(at))
+        })
+        .collect();
+    let missing: Vec<usize> = (0..grown.len())
+        .filter(|&home| known[home].is_none())
+        .collect();
+    let unsearched: usize = missing.iter().map(|&home| cells_in(&grown[home])).sum();
+    let fresh: Vec<Vec<Component>> = if missing.len() > 1 && unsearched >= SPREAD_CELLS {
+        gather(spread, missing.len(), |at| {
+            components(dims, held, grown[missing[at]], anchors, &Alone)
+        })
+    } else {
+        missing
+            .iter()
+            .map(|&home| components(dims, held, grown[home], anchors, spread))
+            .collect()
+    };
+    let mut fresh = fresh.into_iter();
+    for (home, (&(low, high), known)) in grown.iter().zip(known).enumerate() {
         let reaches_out = |group: &Component| {
             group.runs.iter().any(|run| {
                 let first = grid.coord_of(run.start);
@@ -1124,7 +1424,12 @@ fn solid_within(
                     || (last == high.x && high.x < end.x)
             })
         };
-        for group in components(dims, held, (low, high), anchors) {
+        let (found, joined) = match known {
+            Some(known) => (known.groups, known.joined),
+            None => (fresh.next().unwrap_or_default(), false),
+        };
+        proven.push(joined);
+        for group in found {
             reaches.push(reaches_out(&group));
             homes.push(home);
             groups.push(group);
@@ -1134,8 +1439,28 @@ fn solid_within(
         .filter(|&index| reaches[index])
         .max_by_key(|&index| (groups[index].count, usize::MAX - index))
         .ok_or_else(Vec::new)?;
-    if let Some(home) = joined_outside(grid, held, (&groups, &homes), &reaches, (&grown, &reach)) {
-        return Err(std::mem::take(&mut members[home]));
+    let unjoined = joined_outside(
+        grid,
+        held,
+        (&groups, &homes),
+        (&reaches, &proven),
+        (&grown, &budgets),
+        spread,
+    );
+    if !unjoined.is_empty() {
+        searched.clear();
+        searched.extend(grown.iter().enumerate().map(|(home, &site)| Searched {
+            site,
+            groups: Vec::new(),
+            joined: !unjoined.contains(&home),
+        }));
+        for (group, home) in groups.into_iter().zip(homes) {
+            searched[home].groups.push(group);
+        }
+        return Err(unjoined
+            .iter()
+            .flat_map(|&home| std::mem::take(&mut members[home]))
+            .collect());
     }
     let merged = || {
         groups
@@ -1531,34 +1856,12 @@ impl Anchors {
     }
 }
 
-/// Finds the face-connected groups among the cells of `cells` that are not
-/// zero, inside the box from `low` through `high`, in the order of their
-/// first cells, without their runs: each group has its count, its bounds and
-/// whether it is anchored, which is when one of its cells is held by
-/// `anchors`. The runs and the group of each stay in `search` for
-/// [`fill_runs`].
-fn label<R: Rows + ?Sized>(
-    dims: Dims,
-    cells: &R,
-    (low, high): (Coord, Coord),
-    anchors: Anchors,
-    search: &mut Search,
-) -> Vec<Component> {
-    search.links.clear();
-    search.owners.clear();
-    if dims.x == 0 || low.x > high.x || low.y > high.y || low.z > high.z {
-        return Vec::new();
-    }
-    cut_runs(
-        dims,
-        cells,
-        (low, high),
-        &mut search.links,
-        &mut search.rows,
-    );
-    let (links, rows) = (&mut search.links, &search.rows);
-    let across = (high.y - low.y + 1) as usize;
-    for row in 0..rows.len() - 1 {
+/// Joins the runs of every row of a box with the runs they touch in the row
+/// before them in their layer and in their row of the layer before. `rows`
+/// is where each row's runs start in `links`, as [`cut_runs`] leaves it, and
+/// `across` how many rows a layer has.
+fn join_layers(links: &mut [Link], rows: &[usize], across: usize) {
+    for row in 0..rows.len().saturating_sub(1) {
         let current = (rows[row], rows[row + 1]);
         if row % across > 0 {
             join_rows(links, current, (rows[row - 1], rows[row]));
@@ -1567,7 +1870,114 @@ fn label<R: Rows + ?Sized>(
             join_rows(links, current, (rows[row - across], rows[row - across + 1]));
         }
     }
+}
 
+/// Cells of a box from which its runs are cut and joined in slabs, as
+/// separate jobs: under it the search is over before the jobs have started.
+const SPREAD_CELLS: usize = 1 << 18;
+
+/// Most slabs a box is searched in.
+const SPREAD_SLABS: usize = 16;
+
+/// Cuts a box into runs and joins them, into `links` and `rows` as
+/// [`cut_runs`] and [`join_layers`] leave them, in `slabs` slabs that are
+/// jobs of `spread`.
+///
+/// The layers of the box are dealt out in slabs. A job cuts the runs of its
+/// slab and joins them among themselves; the slabs are then put end to end
+/// and the first layer of each joined with the last of the slab before. A
+/// group is named by its first run whichever of its runs were joined first,
+/// so the groups are those one slab finds.
+fn cut_and_join<R: Rows + Sync + ?Sized>(
+    dims: Dims,
+    cells: &R,
+    (low, high): (Coord, Coord),
+    (threads, spread): (usize, &dyn Spread),
+    (links, rows): (&mut Vec<Link>, &mut Vec<usize>),
+) {
+    let across = (high.y - low.y + 1) as usize;
+    let layers = high.z - low.z + 1;
+    if threads <= 1 || layers < 2 {
+        cut_runs(dims, cells, (low, high), links, rows);
+        join_layers(links, rows, across);
+        return;
+    }
+    let slabs = (threads as u32).min(layers);
+    let slab = |number: usize| {
+        let number = number as u32;
+        let first = low.z + layers * number / slabs;
+        let last = low.z + layers * (number + 1) / slabs - 1;
+        let mut links = Vec::new();
+        let mut rows = Vec::new();
+        let bounds = (Coord { z: first, ..low }, Coord { z: last, ..high });
+        cut_runs(dims, cells, bounds, &mut links, &mut rows);
+        join_layers(&mut links, &rows, across);
+        (links, rows)
+    };
+    let parts: Vec<(Vec<Link>, Vec<usize>)> = gather(spread, slabs as usize, slab);
+    links.clear();
+    rows.clear();
+    let mut seams = Vec::with_capacity(parts.len());
+    for (part_links, part_rows) in &parts {
+        let base = links.len();
+        seams.push(rows.len());
+        rows.extend(
+            part_rows[..part_rows.len().saturating_sub(1)]
+                .iter()
+                .map(|start| start + base),
+        );
+        links.extend(part_links.iter().map(|link| Link {
+            parent: link.parent + base as u32,
+            ..*link
+        }));
+    }
+    rows.push(links.len());
+    for &seam in seams.iter().skip(1) {
+        for row in seam..seam + across {
+            join_rows(
+                links,
+                (rows[row], rows[row + 1]),
+                (rows[row - across], rows[row - across + 1]),
+            );
+        }
+    }
+}
+
+/// Finds the face-connected groups among the cells of `cells` that are not
+/// zero, inside the box from `low` through `high`, in the order of their
+/// first cells, without their runs: each group has its count, its bounds and
+/// whether it is anchored, which is when one of its cells is held by
+/// `anchors`. The runs and the group of each stay in `search` for
+/// [`fill_runs`].
+fn label<R: Rows + Sync + ?Sized>(
+    dims: Dims,
+    cells: &R,
+    (low, high): (Coord, Coord),
+    anchors: Anchors,
+    (search, spread): (&mut Search, &dyn Spread),
+) -> Vec<Component> {
+    search.links.clear();
+    search.owners.clear();
+    if dims.x == 0 || low.x > high.x || low.y > high.y || low.z > high.z {
+        return Vec::new();
+    }
+    let layers = (high.z - low.z + 1) as usize;
+    let boxed = (high.x - low.x + 1) as usize * (high.y - low.y + 1) as usize * layers;
+    cut_and_join(
+        dims,
+        cells,
+        (low, high),
+        (
+            if boxed < SPREAD_CELLS {
+                1
+            } else {
+                SPREAD_SLABS
+            },
+            spread,
+        ),
+        (&mut search.links, &mut search.rows),
+    );
+    let links = &mut search.links;
     search.owners.resize(links.len(), u32::MAX);
     let mut result: Vec<Component> = Vec::new();
     for run in 0..links.len() {
@@ -1630,15 +2040,17 @@ fn fill_runs(dims: Dims, search: &Search, groups: &mut [Component], skip: Option
 /// Finds the face-connected groups among the cells of `cells` that are not
 /// zero, inside the box from `low` through `high`, in the order of their
 /// first cells, each with its runs. A group is anchored when one of its
-/// cells is held by `anchors`.
-fn components<R: Rows + ?Sized>(
+/// cells is held by `anchors`. A large box is searched in slabs that are
+/// jobs of `spread`.
+fn components<R: Rows + Sync + ?Sized>(
     dims: Dims,
     cells: &R,
     bounds: (Coord, Coord),
     anchors: Anchors,
+    spread: &dyn Spread,
 ) -> Vec<Component> {
     SEARCH.with_borrow_mut(|search| {
-        let mut groups = label(dims, cells, bounds, anchors, search);
+        let mut groups = label(dims, cells, bounds, anchors, (search, spread));
         fill_runs(dims, search, &mut groups, None);
         groups
     })
@@ -1734,6 +2146,7 @@ mod tests {
                         below: 0,
                         sides: false,
                     },
+                    &Alone,
                 );
                 let expected = flooded(dims, &cells);
                 assert_eq!(found.len(), expected.len(), "fill {fill} round {round}");
@@ -2133,14 +2546,14 @@ mod tests {
             cells
         };
         for (x, y, z) in [(0, 2, 2), (4, 2, 2), (2, 2, 0), (2, 2, 4)] {
-            let found = components(dims, cell(x, y, z).as_slice(), whole, sides);
+            let found = components(dims, cell(x, y, z).as_slice(), whole, sides, &Alone);
             assert_eq!(found.len(), 1);
             assert!(found[0].anchored(), "{x} {y} {z}");
-            let plain = components(dims, cell(x, y, z).as_slice(), whole, Anchors::NONE);
+            let plain = components(dims, cell(x, y, z).as_slice(), whole, Anchors::NONE, &Alone);
             assert!(!plain[0].anchored(), "{x} {y} {z}");
         }
         for (x, y, z) in [(2, 0, 2), (2, 3, 2), (1, 1, 3)] {
-            let found = components(dims, cell(x, y, z).as_slice(), whole, sides);
+            let found = components(dims, cell(x, y, z).as_slice(), whole, sides, &Alone);
             assert!(!found[0].anchored(), "{x} {y} {z}");
         }
     }
@@ -2204,7 +2617,7 @@ mod tests {
                 }
             })
             .collect();
-        let groups = components(dims, scattered.as_slice(), whole, Anchors::NONE);
+        let groups = components(dims, scattered.as_slice(), whole, Anchors::NONE, &Alone);
         let mut cells = vec![0u8; dims.volume()];
         if let Some(largest) = groups.iter().max_by_key(|group| group.len()) {
             for run in &largest.runs {
@@ -2216,6 +2629,73 @@ mod tests {
             panic!("the grid should be valid");
         };
         grid
+    }
+
+    /// Runs every job on a thread of its own.
+    struct Threads;
+
+    impl Spread for Threads {
+        /// Starts a thread for each index and waits for them all.
+        fn each(&self, count: usize, job: &(dyn Fn(usize) + Sync)) {
+            std::thread::scope(|scope| {
+                for index in 0..count {
+                    scope.spawn(move || job(index));
+                }
+            });
+        }
+    }
+
+    /// A box cut and joined in slabs on several threads holds the runs one
+    /// thread cuts, in the same rows, and every run belongs to the group it
+    /// belongs to on one thread: in a grid scattered into many groups and in
+    /// a box inside it, with more threads than the box has layers too.
+    #[test]
+    fn slabs_on_several_threads_find_the_groups_one_thread_finds() {
+        let dims = Dims {
+            x: 37,
+            y: 29,
+            z: 23,
+        };
+        let cells: Vec<u8> = (0..dims.volume() as u32)
+            .map(|index| u8::from(scramble(index ^ 0x51ED_270B) % 100 < 62))
+            .collect();
+        let boxes = [
+            (
+                Coord { x: 0, y: 0, z: 0 },
+                Coord {
+                    x: 36,
+                    y: 28,
+                    z: 22,
+                },
+            ),
+            (Coord { x: 3, y: 5, z: 7 }, Coord { x: 30, y: 20, z: 9 }),
+        ];
+        let found = |bounds: (Coord, Coord), threads: usize| {
+            let (mut links, mut rows) = (Vec::new(), Vec::new());
+            cut_and_join(
+                dims,
+                cells.as_slice(),
+                bounds,
+                (threads, &Threads),
+                (&mut links, &mut rows),
+            );
+            let groups: Vec<u32> = (0..links.len() as u32)
+                .map(|run| root_of(&mut links, run))
+                .collect();
+            let runs: Vec<(u32, u32, u32, u32)> = links
+                .iter()
+                .map(|link| (link.first, link.end, link.y, link.z))
+                .collect();
+            (runs, rows, groups)
+        };
+        for bounds in boxes {
+            let alone = found(bounds, 1);
+            let distinct: std::collections::BTreeSet<u32> = alone.2.iter().copied().collect();
+            assert!(distinct.len() > 3, "only {} groups", distinct.len());
+            for threads in [2, 3, 5, 8] {
+                assert_eq!(found(bounds, threads), alone, "{threads} threads");
+            }
+        }
     }
 
     /// Looking for loose pieces around the failed cells alone finds what a

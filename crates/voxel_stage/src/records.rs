@@ -54,6 +54,12 @@ pub struct GridEntry {
     pub(crate) changed: Vec<VoxelBox>,
     /// The content version `changed` starts from.
     pub(crate) changed_since: u64,
+    /// The collision data of the grid at a content version, when it was
+    /// worked out ahead of the colliders being brought up to date.
+    pub(crate) collision: Option<(u64, Arc<voxel_physics::voxels::VoxelCollision>)>,
+    /// The content version at which the collision data of the grid is what
+    /// the analysis of its last fracture made; zero for none.
+    pub(crate) chained: u64,
 }
 
 impl GridEntry {
@@ -69,6 +75,8 @@ impl GridEntry {
             framed_version: 0,
             changed: Vec::new(),
             changed_since: 0,
+            collision: None,
+            chained: 0,
         }
     }
 

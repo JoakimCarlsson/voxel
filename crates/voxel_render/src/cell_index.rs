@@ -25,8 +25,11 @@ const MIN_CELL_METERS: f32 = 3.2;
 /// Padding added around each grid's bounds in metres.
 const PADDING_METERS: f32 = 0.2;
 
-/// Most cells along one axis.
-const MAX_CELLS_PER_AXIS: u32 = 128;
+/// Most cells along one axis. The index is laid out again, and sent to the
+/// device, in every frame in which a grid enters or leaves a cell, which is
+/// every frame while fragments fly, so it is kept to tens of thousands of
+/// cells; the near index keeps the smallest cells around the camera.
+const MAX_CELLS_PER_AXIS: u32 = 48;
 
 /// Cells of the near index along each axis.
 const NEAR_CELLS: [u32; 3] = [40, 24, 40];
@@ -218,14 +221,15 @@ fn for_each_cell(dims: [u32; 3], range: &[u32; 6], mut visit: impl FnMut(usize))
 }
 
 /// Appends the index of a layout to `words`, which is the buffer it lives in
-/// from its first word.
-fn append(layout: &Layout, words: &mut Vec<u32>) {
+/// from its first word. `counts` is room to count in, kept between builds.
+fn append(layout: &Layout, words: &mut Vec<u32>, counts: &mut Vec<u32>) {
     let dims = layout.dims;
     let cell_count = dims[0] as usize * dims[1] as usize * dims[2] as usize;
     let base = words.len();
     let table = base + HEADER_WORDS + cell_count * 2;
 
-    let mut counts = vec![0u32; cell_count];
+    counts.clear();
+    counts.resize(cell_count, 0);
     for range in &layout.ranges {
         for_each_cell(dims, range, |cell| counts[cell] += 1);
     }
@@ -255,26 +259,33 @@ fn append(layout: &Layout, words: &mut Vec<u32>) {
     }
 }
 
-/// Builds the indexes of a frame for a buffer they start at word zero of:
-/// the whole index, whose header names where the near index starts, then the
-/// near index. Returns nothing for layouts of no members.
-pub fn build(layouts: &Layouts) -> Vec<u32> {
-    let mut words = Vec::new();
+/// Builds the indexes of a frame into `words`, for a buffer they start at
+/// word zero of: the whole index, whose header names where the near index
+/// starts, then the near index. Leaves nothing for layouts of no members.
+/// `words` and `counts`, the room the build counts in, are kept between
+/// builds, so a frame that builds its indexes anew allocates nothing.
+pub fn build(layouts: &Layouts, words: &mut Vec<u32>, counts: &mut Vec<u32>) {
+    words.clear();
     if layouts.whole.dims[0] == 0 {
-        return words;
+        return;
     }
-    append(&layouts.whole, &mut words);
+    append(&layouts.whole, words, counts);
     if layouts.near.dims[0] > 0 {
         words[NEAR_WORD] = words.len() as u32;
-        append(&layouts.near, &mut words);
+        append(&layouts.near, words, counts);
     }
-    words
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The indexes of `layouts`, built into a buffer of their own.
+    fn build(layouts: &Layouts) -> Vec<u32> {
+        let mut words = Vec::new();
+        super::build(layouts, &mut words, &mut Vec::new());
+        words
+    }
     /// The record of a grid of `cells` voxels a side at an origin.
     fn record(origin: [f32; 3], cells: u32) -> GridRecord {
         GridRecord {

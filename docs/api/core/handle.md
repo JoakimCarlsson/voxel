@@ -60,7 +60,10 @@ Both flavours come with a slot map that issues them. `SlotMap<T>` and
 - `handles()` lists the live handles. Removing one moves the last live handle into its place, so the order is insertion order disturbed by removals, and the slice is invalidated by the next insert or remove.
 - `len` and `is_empty` count live values.
 
-The tagged map also has `at` and `at_mut`, which panic on a stale handle.
+The tagged map also has `at` and `at_mut`, which panic on a stale handle, and
+`slots_mut`, the value cells indexed by handle index: a caller that hands the
+cells of distinct handles to different threads reaches each value with
+`Slot::value_mut(generation)`, which is `None` for a stale generation.
 
 ## Checking validity
 

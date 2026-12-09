@@ -708,7 +708,11 @@ impl<'a> CellPair<'a> {
             floor_to_i32(highest.y).min(dims[1] as i32 - 1),
             floor_to_i32(highest.z).min(dims[2] as i32 - 1),
         ];
-        if low[0] > high[0] || low[1] > high[1] || low[2] > high[2] {
+        if low[0] > high[0]
+            || low[1] > high[1]
+            || low[2] > high[2]
+            || !other.surface_within(low, high)
+        {
             return None;
         }
         let cell_a = cell_index(first.dims(), cell[0], cell[1], cell[2]);
@@ -1009,6 +1013,9 @@ pub(crate) struct Scratch {
     bent: BentCache,
     /// The parts of a split scan, reused from scan to scan.
     parts: Vec<Mutex<Part>>,
+    /// What a large scan found out about the blocks of the grid it walks,
+    /// reused from scan to scan.
+    near: Vec<u8>,
 }
 
 impl Scratch {
@@ -1372,6 +1379,9 @@ struct Scan<'a> {
     range: Option<([i32; 3], [i32; 3])>,
     /// The cull of the rows.
     cull: RowCull,
+    /// The blocks of the grid a large scan against a voxel shape asks about
+    /// before it walks their cells.
+    blocks: Option<BlockNear<'a>>,
     /// Collision tolerances, with the speculative distance of the points
     /// kept.
     tolerances: Tolerances,
@@ -1414,6 +1424,9 @@ impl<'a> Scan<'a> {
             radius,
             tolerances.speculative_distance + around,
         )?;
+        if voxels.solid_box_material().is_none() && !voxels.surface_within(range.0, range.1) {
+            return None;
+        }
         let in_frame = Lookahead {
             sweep,
             reach: look.reach,
@@ -1431,6 +1444,15 @@ impl<'a> Scan<'a> {
             Collider::Box(_, _) => Some(CellBox::new(voxels, &local)),
             _ => None,
         };
+        let blocks = pair.as_ref().and_then(|pair| {
+            BlockNear::new(
+                voxels,
+                pair.second,
+                &pair.local,
+                (pair.range_extent, pair.half_sweep_b),
+                range,
+            )
+        });
         Some(Self {
             voxels,
             second: *second,
@@ -1439,6 +1461,7 @@ impl<'a> Scan<'a> {
             cell_box,
             range: Some(range),
             cull: RowCull::new(voxels, &swept, tolerances.speculative_distance + around),
+            blocks,
             tolerances: Tolerances {
                 speculative_distance: tolerances.speculative_distance + look.reach,
                 ..*tolerances
@@ -1461,7 +1484,14 @@ impl<'a> Scan<'a> {
     fn walk(&self, rows: Range<usize>, found: &mut Scratch) -> Option<(Material, Material)> {
         let (low, high) = self.range?;
         let per_layer = (high[1] - low[1] + 1) as usize;
-        for row in rows {
+        let mut states = std::mem::take(&mut found.near);
+        states.clear();
+        states.resize(
+            self.blocks.as_ref().map_or(0, BlockNear::count),
+            BLOCK_UNKNOWN,
+        );
+        let mut deep = None;
+        'rows: for row in rows {
             let z = low[2] + (row / per_layer) as i32;
             let y = low[1] + (row % per_layer) as i32;
             let surface = self.voxels.surface_range(y, z, low[0], high[0]);
@@ -1469,28 +1499,39 @@ impl<'a> Scan<'a> {
                 continue;
             }
             let (first, last) = self.cull.span(y, z);
-            for x in (*surface.start()).max(first)..=(*surface.end()).min(last) {
-                let flags = self.voxels.flags_at(x, y, z);
-                if flags & SOLID == 0 || flags & OPEN_FACES == 0 {
+            let end = (*surface.end()).min(last);
+            let mut x = (*surface.start()).max(first);
+            while x <= end {
+                if let Some(blocks) = &self.blocks
+                    && !blocks.near(&mut states, [x, y, z])
+                {
+                    x = BlockNear::past(x);
                     continue;
                 }
-                let deep = match (&self.pair, &self.cell_box, self.second) {
-                    (Some(pair), _, _) => pair.collide_cell([x, y, z], flags, found),
-                    (None, Some(cell_box), Collider::Box(_, material)) => cell_box.collide_cell(
-                        self.voxels,
-                        ([x, y, z], flags),
-                        material,
-                        self.tolerances.speculative_distance,
-                        found,
-                    ),
-                    (None, _, _) => None,
-                };
-                if deep.is_some() && self.stop_deep {
-                    return deep;
+                let flags = self.voxels.flags_at(x, y, z);
+                if flags & SOLID != 0 && flags & OPEN_FACES != 0 {
+                    let sunk = match (&self.pair, &self.cell_box, self.second) {
+                        (Some(pair), _, _) => pair.collide_cell([x, y, z], flags, found),
+                        (None, Some(cell_box), Collider::Box(_, material)) => cell_box
+                            .collide_cell(
+                                self.voxels,
+                                ([x, y, z], flags),
+                                material,
+                                self.tolerances.speculative_distance,
+                                found,
+                            ),
+                        (None, _, _) => None,
+                    };
+                    if sunk.is_some() && self.stop_deep {
+                        deep = sunk;
+                        break 'rows;
+                    }
                 }
+                x += 1;
             }
         }
-        None
+        found.near = states;
+        deep
     }
 
     /// Walks every row into `scratch`. A scan of [`SPLIT_ROWS`] rows or more
@@ -1875,6 +1916,12 @@ fn cell_count(voxels: &VoxelCollision) -> u64 {
 /// larger is walked against the box of the smaller, whose many points hold a
 /// fast thin slab better. The scan runs on `pool` as
 /// [`collide_voxels_with_scratch`] does.
+///
+/// Before either walk is weighed, the grid of more cells is asked whether it
+/// has any surface under the box of the other, grown by all the scan could
+/// reach, first by its blocks and then cell by cell: a crumb in the air of a
+/// room of a building, or one a hand above its floor, which is most of the
+/// pairs after a blast, is done there.
 pub(crate) fn collide_voxel_pair_with_scratch(
     a: (&BoxPose, &VoxelCollision),
     b: (&BoxPose, &VoxelCollision),
@@ -1882,6 +1929,18 @@ pub(crate) fn collide_voxel_pair_with_scratch(
     scratch: &mut Scratch,
     (pool, look): (Option<&Pool>, &Lookahead),
 ) -> Clusters {
+    let (large, small) = if cell_count(b.1) <= cell_count(a.1) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let reach = tolerances.speculative_distance + look.reach + look.sweep.length();
+    if large.1.solid_box_material().is_none()
+        && (!surface_reached(large, small.0, reach + large.1.size())
+            || !surface_cell_reached(large, small.0, reach))
+    {
+        return Clusters::default();
+    }
     let walk_a = if a.1.solid_box_material().is_some() && b.1.solid_box_material().is_some() {
         cell_count(b.1) <= cell_count(a.1)
     } else {
@@ -1963,10 +2022,56 @@ fn walks_first(a: (&BoxPose, &VoxelCollision), b: (&BoxPose, &VoxelCollision)) -
     }
 }
 
+/// Tells whether a surface cell of a grid may lie within `reach` of the box
+/// of another shape: whether the cells of the grid its box covers hold any
+/// open face at all.
+fn surface_reached(grid: (&BoxPose, &VoxelCollision), other: &BoxPose, reach: f32) -> bool {
+    let local = relative_pose(grid.0, other);
+    let bounds = box_aabb(&local);
+    let center = (bounds.min + bounds.max) * 0.5;
+    let radius = (bounds.max - bounds.min) * 0.5;
+    cell_range(grid.1, center, radius, reach)
+        .is_some_and(|(low, high)| grid.1.surface_within(low, high))
+}
+
+/// Most cells of a grid [`surface_cell_reached`] looks through before it
+/// answers that one may be reached without looking.
+const MAX_CELLS_ASKED: i64 = 4096;
+
+/// Tells whether a surface cell of a grid lies within `reach` of the box of
+/// another shape on every axis of the grid, by looking at the cells. A no is
+/// certain; under a box of more than [`MAX_CELLS_ASKED`] cells the answer is
+/// yes without a look.
+fn surface_cell_reached(grid: (&BoxPose, &VoxelCollision), other: &BoxPose, reach: f32) -> bool {
+    let local = relative_pose(grid.0, other);
+    let bounds = box_aabb(&local);
+    let center = (bounds.min + bounds.max) * 0.5;
+    let radius = (bounds.max - bounds.min) * 0.5;
+    let Some((low, high)) = cell_range(grid.1, center, radius, reach) else {
+        return false;
+    };
+    let cells = (0..3)
+        .map(|axis| i64::from(high[axis] - low[axis] + 1))
+        .product::<i64>();
+    if cells > MAX_CELLS_ASKED {
+        return true;
+    }
+    (low[2]..=high[2]).any(|z| {
+        (low[1]..=high[1]).any(|y| {
+            let row = grid.1.row_flags(y, z);
+            grid.1
+                .surface_range(y, z, low[0], high[0])
+                .any(|x| row[x as usize] & OPEN_FACES != 0)
+        })
+    })
+}
+
 /// Tells whether any solid cell of `first` sinks into `second` by more than
 /// `depth`, stopping at the first that does. Closed faces are not considered:
 /// cells that touch have no depth. Of two voxel shapes the one walked is the
-/// one [`walks_first`] picks; the answer does not depend on which.
+/// one [`walks_first`] picks; the answer does not depend on which. Two voxel
+/// shapes of which the one of more cells has no surface under the box of
+/// the other are told apart before either walk is weighed.
 pub fn sinks_into(
     first: (&BoxPose, &VoxelCollision),
     second: &Collider<'_>,
@@ -1977,7 +2082,7 @@ pub fn sinks_into(
     if let Some(material) = first.1.solid_box_material() {
         return match *second {
             Collider::Box(pose, _) => !boxes_parted_beyond(first.0, pose, depth),
-            Collider::Voxels(pose, other) => sinks_into(
+            Collider::Voxels(pose, other) => sinks_walking(
                 (pose, other),
                 &Collider::Box(first.0, material),
                 tolerances,
@@ -1985,16 +2090,36 @@ pub fn sinks_into(
             ),
         };
     }
-    if let Collider::Voxels(pose, other) = second
-        && !walks_first(first, (pose, other))
-    {
-        return sinks_into(
-            (pose, other),
-            &Collider::Voxels(first.0, first.1),
-            tolerances,
-            depth,
-        );
+    if let Collider::Voxels(pose, other) = *second {
+        let (large, small) = if cell_count(first.1) <= cell_count(other) {
+            ((pose, other), first.0)
+        } else {
+            (first, pose)
+        };
+        if !surface_reached(large, small, tolerances.speculative_distance) {
+            return false;
+        }
+        if !walks_first(first, (pose, other)) {
+            return sinks_walking(
+                (pose, other),
+                &Collider::Voxels(first.0, first.1),
+                tolerances,
+                depth,
+            );
+        }
     }
+    sinks_walking(first, second, tolerances, depth)
+}
+
+/// Tells whether any solid cell of `first` sinks into `second` by more than
+/// `depth`, as [`sinks_into`] does, walking the cells of `first`. A second
+/// shape that is the box of its grid is given as that box.
+fn sinks_walking(
+    first: (&BoxPose, &VoxelCollision),
+    second: &Collider<'_>,
+    tolerances: &Tolerances,
+    depth: f32,
+) -> bool {
     let (pose_a, voxels_a) = first;
     if boxes_parted_beyond(pose_a, second.pose(), depth) {
         return false;
@@ -2007,6 +2132,9 @@ pub fn sinks_into(
     else {
         return false;
     };
+    if !voxels_a.surface_within(low, high) {
+        return false;
+    }
     let half = voxels_a.size() * 0.5;
     let separation_cache = match second {
         Collider::Voxels(_, other) => cell_separation_cache(voxels_a, other, &local.basis),
@@ -2023,6 +2151,16 @@ pub fn sinks_into(
         ),
     };
     let cull = RowCull::new(voxels_a, &local, tolerances.speculative_distance);
+    let blocks = match second {
+        Collider::Voxels(_, other) => {
+            let to_b = local.basis.transposed();
+            let reach = tolerances.speculative_distance;
+            let extent = axis_reach(&to_b) * half + Vec3::new(reach, reach, reach);
+            BlockNear::new(voxels_a, other, &local, (extent, Vec3::ZERO), (low, high))
+        }
+        Collider::Box(_, _) => None,
+    };
+    let mut states = vec![0_u8; blocks.as_ref().map_or(0, BlockNear::count)];
     for z in low[2]..=high[2] {
         for y in low[1]..=high[1] {
             let surface = voxels_a.surface_range(y, z, low[0], high[0]);
@@ -2030,23 +2168,166 @@ pub fn sinks_into(
                 continue;
             }
             let (first, last) = cull.span(y, z);
-            for x in (*surface.start()).max(first)..=(*surface.end()).min(last) {
-                let flags = voxels_a.flags_at(x, y, z);
-                if flags & SOLID == 0 || flags & OPEN_FACES == 0 {
+            let end = (*surface.end()).min(last);
+            let mut x = (*surface.start()).max(first);
+            while x <= end {
+                if let Some(blocks) = &blocks
+                    && !blocks.near(&mut states, [x, y, z])
+                {
+                    x = BlockNear::past(x);
                     continue;
                 }
-                let cube = BoxPose {
-                    half_extents: Vec3::new(half, half, half),
-                    center: voxels_a.cell_center(x, y, z),
-                    basis: Basis::IDENTITY,
-                };
-                if cell_sinks(&cube, second, &local, tolerances, depth, &separation_cache) {
-                    return true;
+                let flags = voxels_a.flags_at(x, y, z);
+                if flags & SOLID != 0 && flags & OPEN_FACES != 0 {
+                    let cube = BoxPose {
+                        half_extents: Vec3::new(half, half, half),
+                        center: voxels_a.cell_center(x, y, z),
+                        basis: Basis::IDENTITY,
+                    };
+                    if cell_sinks(&cube, second, &local, tolerances, depth, &separation_cache) {
+                        return true;
+                    }
                 }
+                x += 1;
             }
         }
     }
     false
+}
+
+/// The reach along each axis of a frame of a cube of half a unit turned by
+/// the rows of `to_frame`: the sums of the absolute values of its columns.
+fn axis_reach(to_frame: &Basis) -> Vec3 {
+    Vec3::new(
+        to_frame.x.x.abs() + to_frame.y.x.abs() + to_frame.z.x.abs(),
+        to_frame.x.y.abs() + to_frame.y.y.abs() + to_frame.z.y.abs(),
+        to_frame.x.z.abs() + to_frame.y.z.abs() + to_frame.z.z.abs(),
+    )
+}
+
+/// Cells along a side of the blocks a large scan asks about at once, as a
+/// power of two.
+const NEAR_BLOCK_SHIFT: i32 = 2;
+
+/// Cells in the stretch of a grid a scan walks from which it asks block by
+/// block whether the other grid is near; a smaller scan asks cell by cell.
+const NEAR_BLOCKS_FROM: i64 = 4096;
+
+/// A block whose answer is not worked out yet, one with a surface of the
+/// other grid within reach and one without.
+const BLOCK_UNKNOWN: u8 = 0;
+/// A block with a surface of the other grid within reach of one of its cells.
+const BLOCK_NEAR: u8 = 1;
+/// A block none of whose cells can reach a surface of the other grid.
+const BLOCK_FAR: u8 = 2;
+
+/// Tells, for blocks of cells of a grid that is walked against another,
+/// whether any cell of a block can have a surface cell of the other grid
+/// within its reach, so that a large piece of which a corner is near a
+/// building is walked at that corner and passed over elsewhere a block at a
+/// time. A block is asked about once; the answers are kept in a list the
+/// caller holds.
+struct BlockNear<'a> {
+    /// The grid that is not walked.
+    other: &'a VoxelCollision,
+    /// Turns a direction of the walked grid into the frame of the other.
+    to_other: Basis,
+    /// The middle of the other grid in the frame of the walked one.
+    center: Vec3,
+    /// What is added to the place of a cell in the frame of the other grid:
+    /// the middle of the path of a cell that is swept.
+    shift: Vec3,
+    /// The centre of the first cell of the walked grid.
+    origin: Vec3,
+    /// The cell edge of the walked grid.
+    size: f32,
+    /// How far from the middle of a block, along the axes of the other grid,
+    /// a cell of the other grid can lie and be reached by a cell of the block.
+    extent: Vec3,
+    /// The first block of the stretch that is walked.
+    low: [i32; 3],
+    /// Blocks along each axis of that stretch.
+    dims: [i32; 3],
+}
+
+impl<'a> BlockNear<'a> {
+    /// Prepares the blocks of the cells from `range.0` through `range.1` of
+    /// `walked` against `other`, posed by `local` in the frame of the walked
+    /// grid, or nothing when the stretch is small. A cell reaches the cells
+    /// of the other grid within `reach.0` of its own place there, along the
+    /// axes of the other grid, moved by `reach.1`.
+    fn new(
+        walked: &VoxelCollision,
+        other: &'a VoxelCollision,
+        local: &BoxPose,
+        reach: (Vec3, Vec3),
+        range: ([i32; 3], [i32; 3]),
+    ) -> Option<Self> {
+        let (first, last) = range;
+        let cells: i64 = (0..3)
+            .map(|axis| i64::from(last[axis] - first[axis] + 1))
+            .product();
+        if cells < NEAR_BLOCKS_FROM {
+            return None;
+        }
+        let to_other = local.basis.transposed();
+        let low = first.map(|cell| cell >> NEAR_BLOCK_SHIFT);
+        let side = (1 << NEAR_BLOCK_SHIFT) as f32;
+        Some(Self {
+            other,
+            to_other,
+            center: local.center,
+            shift: reach.1,
+            origin: walked.cell_center(0, 0, 0),
+            size: walked.size(),
+            extent: reach.0 + axis_reach(&to_other) * (0.5 * (side - 1.0) * walked.size()),
+            low,
+            dims: [0, 1, 2].map(|axis| (last[axis] >> NEAR_BLOCK_SHIFT) - low[axis] + 1),
+        })
+    }
+
+    /// The number of blocks, which is the length of the list of answers.
+    fn count(&self) -> usize {
+        (self.dims[0] * self.dims[1] * self.dims[2]) as usize
+    }
+
+    /// The first cell along a row past the block that holds the cell `x`.
+    const fn past(x: i32) -> i32 {
+        ((x >> NEAR_BLOCK_SHIFT) + 1) << NEAR_BLOCK_SHIFT
+    }
+
+    /// Whether a cell of the block that holds `cell`, a cell of the stretch,
+    /// can reach a surface cell of the other grid; `states` holds the
+    /// answers so far, [`BLOCK_UNKNOWN`] for a block not yet asked about.
+    fn near(&self, states: &mut [u8], cell: [i32; 3]) -> bool {
+        let block = cell.map(|at| at >> NEAR_BLOCK_SHIFT);
+        let within = [0, 1, 2].map(|axis| block[axis] - self.low[axis]);
+        let slot = ((within[2] * self.dims[1] + within[1]) * self.dims[0] + within[0]) as usize;
+        if states[slot] != BLOCK_UNKNOWN {
+            return states[slot] == BLOCK_NEAR;
+        }
+        let middle = 0.5 * ((1 << NEAR_BLOCK_SHIFT) as f32 - 1.0);
+        let at = self.origin
+            + Vec3::new(
+                (block[0] << NEAR_BLOCK_SHIFT) as f32 + middle,
+                (block[1] << NEAR_BLOCK_SHIFT) as f32 + middle,
+                (block[2] << NEAR_BLOCK_SHIFT) as f32 + middle,
+            ) * self.size;
+        let there = self.to_other * (at - self.center) + self.shift;
+        let dims = self.other.dims();
+        let low = self.other.cell_of(there - self.extent);
+        let high = self.other.cell_of(there + self.extent);
+        let first = [low[0].max(0), low[1].max(0), low[2].max(0)];
+        let last = [
+            high[0].min(dims[0] as i32 - 1),
+            high[1].min(dims[1] as i32 - 1),
+            high[2].min(dims[2] as i32 - 1),
+        ];
+        let near =
+            (0..3).all(|axis| first[axis] <= last[axis]) && self.other.surface_within(first, last);
+        states[slot] = if near { BLOCK_NEAR } else { BLOCK_FAR };
+        near
+    }
 }
 
 /// Tells whether a cube sinks into a collider by more than `depth`.
@@ -2076,6 +2357,9 @@ fn cell_sinks(
             else {
                 return false;
             };
+            if !other.surface_within(low, high) {
+                return false;
+            }
             let half_b = other.size() * 0.5;
             let reach = (half + half_b) * SQRT_3;
             for z in low[2]..=high[2] {

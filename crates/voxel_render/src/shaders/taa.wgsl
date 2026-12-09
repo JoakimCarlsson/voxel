@@ -47,25 +47,40 @@ const CROSS: array<vec2<i32>, 4> = array<vec2<i32>, 4>(
         vec2<i32>(0, 1),
     );
 
-// The resolved colour bilinearly sampled at the pixel position `pixel`.
-fn current_at(pixel: vec2<f32>) -> vec3<f32> {
-    let base = vec2<i32>(floor(pixel));
-    let fraction = fract(pixel);
-    let a = textureLoad(color_resolved, clamped(base), 0).rgb;
-    let b = textureLoad(color_resolved, clamped(base + vec2<i32>(1, 0)), 0).rgb;
-    let c = textureLoad(color_resolved, clamped(base + vec2<i32>(0, 1)), 0).rgb;
-    let d = textureLoad(color_resolved, clamped(base + vec2<i32>(1, 1)), 0).rgb;
-    return mix(mix(a, b, fraction.x), mix(c, d, fraction.x), fraction.y);
+// Loads the four by four texels of `source` around the texel `base` into
+// `block`, row by row from the texel up and left of it: what a bilinear fetch
+// between `base` and the texel after it reads, the same fetch one pixel to
+// each side of it and a Catmull-Rom fetch there, so that all of them cost
+// sixteen loads between them. Without `corners` the four corner texels,
+// which only the Catmull-Rom fetch reads, are left out.
+fn load_block(
+    source: texture_2d<f32>,
+    base: vec2<i32>,
+    corners: bool,
+    block: ptr<function, array<vec3<f32>, 16>>,
+) {
+    for(var y = 0; y < 4; y++) {
+        for(var x = 0; x < 4; x++) {
+            if !corners && (x == 0 || x == 3) && (y == 0 || y == 3) {
+                continue;
+            }
+            (*block)[y * 4 + x] = textureLoad(source, clamped(base + vec2<i32>(x - 1, y - 1)), 0).rgb;
+        }
+    }
 }
 
-// The history colour bilinearly sampled at the pixel position `pixel`.
-fn history_at(pixel: vec2<f32>) -> vec3<f32> {
-    let base = vec2<i32>(floor(pixel));
-    let fraction = fract(pixel);
-    let a = textureLoad(color_history_in, clamped(base), 0).rgb;
-    let b = textureLoad(color_history_in, clamped(base + vec2<i32>(1, 0)), 0).rgb;
-    let c = textureLoad(color_history_in, clamped(base + vec2<i32>(0, 1)), 0).rgb;
-    let d = textureLoad(color_history_in, clamped(base + vec2<i32>(1, 1)), 0).rgb;
+// The colour of a block bilinearly sampled `fraction` of the way from its
+// texel `cell` to the texels after it.
+fn bilinear_in(
+    block: ptr<function, array<vec3<f32>, 16>>,
+    cell: vec2<i32>,
+    fraction: vec2<f32>,
+) -> vec3<f32> {
+    let first = cell.y * 4 + cell.x;
+    let a = (*block)[first];
+    let b = (*block)[first + 1];
+    let c = (*block)[first + 4];
+    let d = (*block)[first + 5];
     return mix(mix(a, b, fraction.x), mix(c, d, fraction.x), fraction.y);
 }
 
@@ -82,14 +97,13 @@ fn sharp_weights(fraction: f32) -> vec4<f32> {
         );
 }
 
-// The colour of `source` at the pixel position `pixel`, sampled with a
-// Catmull-Rom filter over sixteen texels and kept within the range of the
-// four around the position. A bilinear fetch softens the image a little
-// every frame it moves, until thin things fade into what surrounds them;
-// this one keeps them, and its range keeps it from ringing.
-fn sharp_at(source: texture_2d<f32>, pixel: vec2<f32>) -> vec3<f32> {
-    let base = vec2<i32>(floor(pixel));
-    let fraction = fract(pixel);
+// The colour of a block `fraction` of the way from its second texel across
+// and down to its third, sampled with a Catmull-Rom filter over its sixteen
+// texels and kept within the range of the four around the position. A
+// bilinear fetch softens the image a little every frame it moves, until thin
+// things fade into what surrounds them; this one keeps them, and its range
+// keeps it from ringing.
+fn sharp_in(block: ptr<function, array<vec3<f32>, 16>>, fraction: vec2<f32>) -> vec3<f32> {
     let across = sharp_weights(fraction.x);
     let down = sharp_weights(fraction.y);
     var sum = vec3<f32>(0.0);
@@ -97,7 +111,7 @@ fn sharp_at(source: texture_2d<f32>, pixel: vec2<f32>) -> vec3<f32> {
     var high = vec3<f32>(-1e30);
     for(var y = 0; y < 4; y++) {
         for(var x = 0; x < 4; x++) {
-            let texel = textureLoad(source, clamped(base + vec2<i32>(x - 1, y - 1)), 0).rgb;
+            let texel = (*block)[y * 4 + x];
             sum += texel * (across[x] * down[y]);
             if x >= 1 && x <= 2 && y >= 1 && y <= 2 {
                 low = min(low, texel);
@@ -146,7 +160,10 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
     let stored_distance = bitcast<u32>(select(1.0, position.w, position.w > 0.0));
     textureStore(color_meta_out, px, vec4<u32>(stored_distance, surface, 0u, 0u));
     let unjittered = vec2<f32>(px) + jitter_pixels(frame.jitter);
-    let current = current_at(unjittered);
+    var seen: array<vec3<f32>, 16>;
+    load_block(color_resolved, vec2<i32>(floor(unjittered)), false, &seen);
+    let offset = fract(unjittered);
+    let current = bilinear_in(&seen, vec2<i32>(1), offset);
     if frame.taa_enabled == 0u || frame.frame_index == 0u || frame.history_limit <= 1u {
         textureStore(color_history_out, px, vec4<f32>(current, 0.0));
         return;
@@ -154,7 +171,7 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
     var low = current;
     var high = current;
     for(var index = 0; index < 4; index++) {
-        let neighbour = current_at(unjittered + vec2<f32>(CROSS[index]));
+        let neighbour = bilinear_in(&seen, vec2<i32>(1) + CROSS[index], offset);
         low = min(low, neighbour);
         high = max(high, neighbour);
     }
@@ -169,11 +186,14 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
             textureLoad(color_history_in, px, 0).a - VELOCITY_DECAY,
             saturate(velocity),
         );
-    var old = sharp_at(color_history_in, previous_pixel);
+    var kept: array<vec3<f32>, 16>;
+    load_block(color_history_in, vec2<i32>(floor(previous_pixel)), true, &kept);
+    let previous_offset = fract(previous_pixel);
+    var old = sharp_in(&kept, previous_offset);
     var old_low = old;
     var old_high = old;
     for(var index = 0; index < 4; index++) {
-        let neighbour = history_at(previous_pixel + vec2<f32>(CROSS[index]));
+        let neighbour = bilinear_in(&kept, vec2<i32>(1) + CROSS[index], previous_offset);
         old_low = min(old_low, neighbour);
         old_high = max(old_high, neighbour);
     }

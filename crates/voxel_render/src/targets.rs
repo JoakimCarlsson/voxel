@@ -10,6 +10,10 @@ const VISIBILITY_SCALE: u32 = 2;
 /// Resolution divisor of the cloud passes.
 const CLOUD_SCALE: u32 = 2;
 
+/// Cloud cells along a side of a tile of the cloud mask: the cells one
+/// workgroup of the cloud march covers.
+pub const CLOUD_TILE: u32 = 8;
+
 /// A texture, kept alive by the view the passes bind it through.
 pub struct Image {
     /// A view of all of the texture.
@@ -158,6 +162,8 @@ pub struct Targets {
     pub fog_history: Pair,
     /// The denoised fog light the composite reads.
     pub fog_light: Image,
+    /// One for each tile of the cloud image that shows sky.
+    pub cloud_mask: Image,
     /// This frame's cloud light.
     pub cloud_light: Image,
     /// This frame's cloud sky visibility.
@@ -278,6 +284,13 @@ impl Targets {
                 Role::Storage,
             ),
             fog_light: hdr("fog light", visibility_extent, Role::Storage),
+            cloud_mask: image(
+                device,
+                "cloud mask",
+                scaled(cloud_extent, CLOUD_TILE),
+                R32Uint,
+                Role::Storage.usages(),
+            ),
             cloud_light: hdr("cloud light", cloud_extent, Role::Storage),
             cloud_sky_visibility: hdr("cloud sky visibility", cloud_extent, Role::Storage),
             cloud_history_light: pair(

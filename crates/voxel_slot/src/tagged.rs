@@ -106,13 +106,25 @@ impl fmt::Display for StaleHandle {
 impl std::error::Error for StaleHandle {}
 
 /// A value cell with the generation that guards its handles.
-struct Slot<T> {
+pub struct Slot<T> {
     /// The stored value, or `None` while the slot is free.
     value: Option<T>,
     /// Generation handed out with the next handle of this slot, starting at 1.
     generation: u32,
     /// Position of the slot's handle in the dense live list while occupied.
     live_position: usize,
+}
+
+impl<T> Slot<T> {
+    /// Returns the value of the cell mutably when it is occupied with the
+    /// given generation, as [`SlotMap::find_mut`] does for a handle.
+    pub fn value_mut(&mut self, generation: u32) -> Option<&mut T> {
+        if self.generation == generation {
+            self.value.as_mut()
+        } else {
+            None
+        }
+    }
 }
 
 /// Generational storage that hands out stable handles and lists live handles
@@ -231,6 +243,14 @@ impl<T, Tag> SlotMap<T, Tag> {
     pub fn at_mut(&mut self, handle: Handle<Tag>) -> &mut T {
         self.find_mut(handle)
             .expect("Handle does not refer to a live object")
+    }
+
+    /// Returns the value cells indexed by handle index, for a caller that
+    /// hands the cells of distinct handles to different threads. The values
+    /// are reached with [`Slot::value_mut`]; the cells cannot be added,
+    /// removed or freed through the slice.
+    pub fn slots_mut(&mut self) -> &mut [Slot<T>] {
+        &mut self.slots
     }
 
     /// Removes a value, invalidates its handle and returns the value.

@@ -46,6 +46,28 @@ pub struct BodyInput {
     pub angular_damp: f32,
 }
 
+impl Default for BodyInput {
+    /// Returns the inputs of an immovable body at rest at the origin.
+    fn default() -> Self {
+        Self {
+            center: Vec3::ZERO,
+            linear_velocity: Vec3::ZERO,
+            angular_velocity: Vec3::ZERO,
+            inverse_mass: 0.0,
+            inverse_inertia: Basis::IDENTITY * 0.0,
+            rotation: Quat::IDENTITY,
+            applied_force: Vec3::ZERO,
+            applied_torque: Vec3::ZERO,
+            constant_force: Vec3::ZERO,
+            constant_torque: Vec3::ZERO,
+            gravity_scale: 0.0,
+            mass: 0.0,
+            linear_damp: 0.0,
+            angular_damp: 0.0,
+        }
+    }
+}
+
 impl BodyInput {
     /// Reads the solver inputs of a body whose mass properties are current.
     pub fn from_body(body: &Rigid) -> Self {

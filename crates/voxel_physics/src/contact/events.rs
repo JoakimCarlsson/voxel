@@ -63,8 +63,6 @@ pub struct Impact {
 /// Per-block output of contact event collection.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Block {
-    /// Events of the touching contacts of the block.
-    pub events: Vec<Event>,
     /// Impact samples of the touching contacts of the block.
     pub impacts: Vec<Impact>,
     /// Manifold points of the touching contacts of the block.
@@ -101,11 +99,11 @@ pub(crate) fn describe(contact: &Contact, persisted: bool) -> Event {
     event
 }
 
-/// Records the event and impact samples of one touching contact and marks it
-/// as having touched. The event is built before the flag changes, so a new
-/// contact reports as begun.
-pub(crate) fn record_touching(contact: &mut Contact, block: &mut Block) {
-    block.events.push(describe(contact, false));
+/// Returns the event of one touching contact, records its impact samples in
+/// `block` and marks it as having touched. The event is built before the
+/// flag changes, so a new contact reports as begun.
+pub(crate) fn record_touching(contact: &mut Contact, block: &mut Block) -> Event {
+    let event = describe(contact, false);
     contact.was_touching = true;
     block.points += contact.manifold.point_count;
     for index in 0..contact.manifold.point_count as usize {
@@ -121,4 +119,5 @@ pub(crate) fn record_touching(contact: &mut Contact, block: &mut Block) {
             });
         }
     }
+    event
 }

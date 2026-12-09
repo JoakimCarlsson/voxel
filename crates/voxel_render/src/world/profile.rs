@@ -248,12 +248,17 @@ impl Timings {
         std::mem::take(&mut self.ready)
     }
 
-    /// Starts a profiled frame: claims a readback slot, waiting for the oldest
-    /// frame's results when all are taken, and zeroes the counters. Returns the
-    /// recorder of zones for the frame.
+    /// Starts a profiled frame: claims a readback slot and zeroes the
+    /// counters. Results that have come back are delivered first, and only
+    /// when every slot still waits for its frame is the oldest waited for, so
+    /// a frame may be recorded while the one before is on the GPU. Returns
+    /// the recorder of zones for the frame.
     pub fn begin(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) -> ZoneRecorder {
         if self.claimed.is_none() {
-            self.collect(gpu, true);
+            self.collect(gpu, false);
+            if self.slots.iter().all(|slot| slot.pending.is_some()) {
+                self.collect(gpu, true);
+            }
             self.claimed = self.slots.iter().position(|slot| slot.pending.is_none());
         }
         encoder.clear_buffer(&self.ray_stats, 0, None);
@@ -330,10 +335,16 @@ impl Timings {
         }
     }
 
-    /// Blocks until every frame in flight has been delivered.
-    pub fn flush(&mut self, gpu: &Gpu) {
+    /// Blocks until every frame in flight has been delivered. `last` is the
+    /// submission of the last frame that may be in flight: it is waited for
+    /// first, so that work submitted after it does not hold the results up.
+    pub fn flush(&mut self, gpu: &Gpu, last: Option<&wgpu::SubmissionIndex>) {
+        let mut last = last.cloned();
         while self.slots.iter().any(|slot| slot.pending.is_some()) {
-            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            let _ = gpu.device.poll(wgpu::PollType::Wait {
+                submission_index: last.take(),
+                timeout: None,
+            });
             self.collect(gpu, false);
         }
     }

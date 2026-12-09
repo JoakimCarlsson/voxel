@@ -34,6 +34,7 @@
 //! - `ui`: the interface controls
 
 pub mod adapters;
+mod analysis;
 pub mod animation;
 pub mod audio;
 mod blueprint;

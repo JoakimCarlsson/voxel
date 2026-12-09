@@ -41,8 +41,9 @@ finishing any change, `make lint` and `make test` must pass.
 Bottom to top; a crate may use the layers below it, never above.
 
 - Core: `voxel_math`, `voxel_slot` (generational handles), `voxel_tasks`
-  (physics worker pool), `voxel_image` (PNG), `voxel_vox` (`.vox` parser),
-  `voxel_input`, `voxel_diagnostic` (profiler, `.vprof`), `voxel_platform`
+  (worker pool of physics and the gas solver), `voxel_image` (PNG),
+  `voxel_vox` (`.vox` parser), `voxel_input`, `voxel_diagnostic` (profiler,
+  `.vprof`), `voxel_platform`
   (directory watching, process memory), `voxel_core` (run options, frame
   timing, the frame loop and the order of its phases).
 - Simulation: `voxel_grid` (storage, stress, fracture, splitting),

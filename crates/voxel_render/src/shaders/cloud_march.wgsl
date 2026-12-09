@@ -1,8 +1,15 @@
-// Marches a view ray through the cloud layer for each half resolution pixel.
+// Marches a view ray through the cloud layer for each half resolution pixel
+// that has sky near it: a cell with no tile of the cloud mask marked around
+// its own lies at least eight cells from the nearest sky, shows in nothing
+// the resolve or the composite read for a pixel of sky, and is left clear.
 // Needs frame.wgsl, noise.wgsl, atmosphere.wgsl and clouds.wgsl.
 
 @group(1) @binding(4) var cloud_light: texture_storage_2d<rgba16float, write>;
 @group(1) @binding(5) var cloud_sky_visibility: texture_storage_2d<rgba16float, write>;
+@group(1) @binding(6) var cloud_mask: texture_2d<u32>;
+
+// Cells along a side of a tile of the cloud mask.
+const CLOUD_TILE: u32 = 8u;
 
 const CLOUD_MIN_STEPS: u32 = 48u;
 const CLOUD_MAX_STEPS: u32 = 96u;
@@ -29,6 +36,21 @@ fn air_transmittance(origin: vec3<f32>, direction: vec3<f32>, distance_km: f32) 
     return exp(-depth);
 }
 
+// Whether the tile of `cell` in the cloud mask or one of the eight around it shows sky.
+fn sky_near(cell: vec2<u32>) -> bool {
+    let tile = vec2<i32>(cell / CLOUD_TILE);
+    let last = vec2<i32>(textureDimensions(cloud_mask)) - 1;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let tap = tile + vec2<i32>(x, y);
+            if (all(tap >= vec2<i32>(0)) && all(tap <= last) && textureLoad(cloud_mask, tap, 0).x != 0u) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
     let cell = thread_id.xy;
@@ -38,6 +60,9 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
     let store_cell = vec2<i32>(cell);
     textureStore(cloud_light, store_cell, vec4<f32>(0.0, 0.0, 0.0, 1.0));
     textureStore(cloud_sky_visibility, store_cell, vec4<f32>(1.0, 1.0, 1.0, 0.0));
+    if (!sky_near(cell)) {
+        return;
+    }
     let direction = cloud_view_direction(cell);
     let camera_altitude_km = frame.sky_altitude;
     let origin = vec3<f32>(0.0, frame.atmosphere_ground + camera_altitude_km, 0.0);

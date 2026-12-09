@@ -4,14 +4,22 @@
     clippy::expect_used,
     reason = "the swap-removed lists are never empty while they hold a member, the same invariant the indexing around them relies on"
 )]
+#![allow(
+    unsafe_code,
+    clippy::undocumented_unsafe_blocks,
+    reason = "raw pointers into the shared body array that the block decomposition keeps disjoint"
+)]
 
 use crate::contact::events;
+use crate::parallel::blocks;
+use crate::parallel::shared;
 use crate::world;
 use std::mem;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use voxel_math::{Vec3, select_max};
 
-use crate::body::WorldAccess;
+use crate::body::{Rigid, WorldAccess};
 use crate::contact::{AWAKE_SET, DISABLED_SET, NULL_LINK, list_remove};
 
 use crate::world::{SleepingSet, StepTime};
@@ -70,6 +78,138 @@ const SMALL_ISLAND_BODIES: usize = 2;
 fn island_threshold_scale(bodies: usize) -> f32 {
     let beyond = bodies.saturating_sub(SMALL_ISLAND_BODIES) as f32;
     (1.0 + 0.2 * beyond).min(MAX_THRESHOLD_SCALE)
+}
+
+/// Awake bodies per block when the sleep timers are updated.
+const TIMER_GRAIN: usize = 256;
+
+/// What a block of awake bodies adds to the sleep pass.
+#[derive(Clone, Copy, Debug)]
+struct TimerBlock {
+    /// The counters and extremes of the bodies of the block.
+    stats: world::Stats,
+    /// The island to split next that the block found, or [`NULL_LINK`].
+    candidate: u32,
+    /// How long the body that named the candidate has rested.
+    candidate_time: f32,
+}
+
+impl Default for TimerBlock {
+    /// Returns the outcome of a block without bodies.
+    fn default() -> Self {
+        Self {
+            stats: world::Stats::default(),
+            candidate: NULL_LINK,
+            candidate_time: 0.0,
+        }
+    }
+}
+
+impl TimerBlock {
+    /// Takes an island as the one to split next when its body rested longer
+    /// than the one kept, or as long and the island has the larger id.
+    fn offer(&mut self, island: u32, sleep_time: f32) {
+        if sleep_time > self.candidate_time
+            || (sleep_time == self.candidate_time && island > self.candidate)
+        {
+            self.candidate = island;
+            self.candidate_time = sleep_time;
+        }
+    }
+}
+
+/// What the update of the sleep timer of a body reads, shared by all threads.
+struct TimerView<'a> {
+    /// Slots of the awake bodies.
+    awake: &'a [u32],
+    /// Bookkeeping records by slot.
+    records: &'a [world::BodyRecord],
+    /// Pose change of each awake body over the solve.
+    deltas: &'a [crate::solver::BodyDelta],
+    /// Islands by id.
+    islands: &'a [world::Island],
+    /// One flag per island, set when a body of it has yet to rest.
+    island_awake: &'a [AtomicU8],
+    /// Settings of the world.
+    settings: &'a crate::settings::Settings,
+    /// Timing of the step.
+    time: StepTime,
+}
+
+impl TimerView<'_> {
+    /// Updates the sleep velocity, the timers and the settling of the awake
+    /// body at `index`, which belongs to `record_island`, and adds what it
+    /// found to the block.
+    fn update(&self, index: usize, record_island: u32, body: &mut Rigid, block: &mut TimerBlock) {
+        let time = self.time;
+        let stats = &mut block.stats;
+        let delta = self.deltas[index];
+        let extent = WorldAccess::max_extent(body);
+        let reach = extent.length();
+        let velocity = body.linear_velocity().length() + body.angular_velocity().length() * reach;
+        let axis = Vec3::new(delta.rotation.x, delta.rotation.y, delta.rotation.z);
+        let angle = 2.0 * axis.length();
+        let moved = delta.position.length() + 2.0 * angle * reach;
+        let sleep_velocity = select_max(velocity, 0.5 * time.inv_dt * moved);
+        let angular_sleep_velocity =
+            select_max(body.angular_velocity().length(), angle * time.inv_dt);
+        *WorldAccess::sleep_velocity_mut(body) = sleep_velocity;
+        let awake_time = WorldAccess::awake_time_mut(body);
+        *awake_time += time.dt;
+        stats.longest_awake_seconds = stats.longest_awake_seconds.max(*awake_time);
+        stats.long_awake_bodies += u32::from(*awake_time >= world::LONG_AWAKE_SECONDS);
+        stats.fastest_speed = stats.fastest_speed.max(velocity);
+        let settings = self.settings;
+        let island = &self.islands[record_island as usize];
+        let relax = island_threshold_scale(island.bodies.len());
+        let limit = settings.sleep_velocity_threshold * relax;
+        let angular_limit = settings.sleep_angular_velocity_threshold * relax;
+        let given_up =
+            *WorldAccess::awake_time_mut(body) > GIVE_UP_SECONDS && sleep_velocity < GIVE_UP_SPEED;
+        let moving = !given_up
+            && (exceeds(sleep_velocity, limit) || exceeds(angular_sleep_velocity, angular_limit));
+        let moving_fast = exceeds(sleep_velocity, limit * RESET_FACTOR)
+            || exceeds(angular_sleep_velocity, angular_limit * RESET_FACTOR);
+        stats.moving_bodies += u32::from(moving);
+        stats.bodies_that_cannot_sleep += u32::from(!body.can_sleep());
+        if sleep_velocity > stats.busiest_body_speed {
+            stats.busiest_body_speed = sleep_velocity;
+            stats.busiest_body_position = body.position();
+            stats.busiest_body_cells = body
+                .boxes()
+                .iter()
+                .filter_map(|shape| shape.voxels.as_ref())
+                .map(|voxels| voxels.solid_count())
+                .sum();
+        }
+        let allowed = settings.sleeping_enabled && body.can_sleep();
+        let resting = allowed && !moving;
+        let long_awake = *WorldAccess::awake_time_mut(body) > LONG_SETTLE_SECONDS
+            && sleep_velocity < LONG_SETTLE_SPEED;
+        if allowed && (!moving_fast || long_awake) {
+            *WorldAccess::linear_velocity_mut(body) *= SETTLE_DAMPING;
+            *WorldAccess::angular_velocity_mut(body) *= SETTLE_DAMPING;
+        }
+        if allowed
+            && exceeds(angular_sleep_velocity, angular_limit)
+            && sleep_velocity < limit * RESET_FACTOR
+        {
+            *WorldAccess::angular_velocity_mut(body) *= SPIN_SETTLE_DAMPING;
+        }
+        let sleep_time = WorldAccess::sleep_time_mut(body);
+        if resting {
+            *sleep_time += time.dt;
+        } else if moving_fast || !allowed {
+            *sleep_time = 0.0;
+        }
+        let sleep_time = *sleep_time;
+        *WorldAccess::island_mut(body) = island.bodies[0];
+        if sleep_time <= settings.time_to_sleep {
+            self.island_awake[record_island as usize].store(1, Ordering::Relaxed);
+        } else if island.remove_count > 0 {
+            block.offer(record_island, sleep_time);
+        }
+    }
 }
 
 impl world::World {
@@ -276,93 +416,60 @@ impl world::World {
     }
 
     /// Updates sleep timers, picks the island to split next step and sleeps
-    /// the islands whose bodies all rested long enough.
+    /// the islands whose bodies all rested long enough. The timers of the
+    /// awake bodies are updated in blocks, on the pool when there are at
+    /// least two of them; what the blocks found is merged in block order.
+    ///
+    /// Sound because the awake slots are distinct, so no two blocks reach
+    /// the same body.
     pub(crate) fn finalize_sleep(&mut self, time: StepTime, stats: &mut world::Stats) {
         if self.island_awake.len() < self.islands.len() {
-            self.island_awake.resize(self.islands.len(), 0);
+            self.island_awake
+                .resize_with(self.islands.len(), AtomicU8::default);
         }
         for &id in &self.awake_islands {
-            self.island_awake[id as usize] = 0;
+            self.island_awake[id as usize].store(0, Ordering::Relaxed);
         }
-        let mut candidate = NULL_LINK;
-        let mut candidate_time = 0.0_f32;
-        for index in 0..self.awake_bodies.len() {
-            let slot = self.awake_bodies[index] as usize;
-            let record_island = self.bodies[slot].island;
-            let delta = self.deltas[index];
-            let body = self.rigid_bodies.at_mut(self.bodies[slot].handle);
-            let extent = WorldAccess::max_extent(body);
-            let reach = extent.length();
-            let velocity =
-                body.linear_velocity().length() + body.angular_velocity().length() * reach;
-            let axis = Vec3::new(delta.rotation.x, delta.rotation.y, delta.rotation.z);
-            let angle = 2.0 * axis.length();
-            let moved = delta.position.length() + 2.0 * angle * reach;
-            let sleep_velocity = select_max(velocity, 0.5 * time.inv_dt * moved);
-            let angular_sleep_velocity =
-                select_max(body.angular_velocity().length(), angle * time.inv_dt);
-            *WorldAccess::sleep_velocity_mut(body) = sleep_velocity;
-            let awake_time = WorldAccess::awake_time_mut(body);
-            *awake_time += time.dt;
-            stats.longest_awake_seconds = stats.longest_awake_seconds.max(*awake_time);
-            stats.long_awake_bodies += u32::from(*awake_time >= world::LONG_AWAKE_SECONDS);
-            stats.fastest_speed = stats.fastest_speed.max(velocity);
-            let settings = &self.settings;
-            let relax = island_threshold_scale(self.islands[record_island as usize].bodies.len());
-            let limit = settings.sleep_velocity_threshold * relax;
-            let angular_limit = settings.sleep_angular_velocity_threshold * relax;
-            let given_up = *WorldAccess::awake_time_mut(body) > GIVE_UP_SECONDS
-                && sleep_velocity < GIVE_UP_SPEED;
-            let moving = !given_up
-                && (exceeds(sleep_velocity, limit)
-                    || exceeds(angular_sleep_velocity, angular_limit));
-            let moving_fast = exceeds(sleep_velocity, limit * RESET_FACTOR)
-                || exceeds(angular_sleep_velocity, angular_limit * RESET_FACTOR);
-            stats.moving_bodies += u32::from(moving);
-            stats.bodies_that_cannot_sleep += u32::from(!body.can_sleep());
-            if sleep_velocity > stats.busiest_body_speed {
-                stats.busiest_body_speed = sleep_velocity;
-                stats.busiest_body_position = body.position();
-                stats.busiest_body_cells = body
-                    .boxes()
-                    .iter()
-                    .filter_map(|shape| shape.voxels.as_ref())
-                    .map(|voxels| voxels.solid_count())
-                    .sum();
+        let count = self.awake_bodies.len();
+        let pool = world::step_pool(&self.task_pool, count, self.busy);
+        let cells = shared::Slice::new(self.rigid_bodies.slots_mut());
+        let view = TimerView {
+            awake: &self.awake_bodies,
+            records: &self.bodies,
+            deltas: &self.deltas,
+            islands: &self.islands,
+            island_awake: &self.island_awake,
+            settings: &self.settings,
+            time,
+        };
+        let found = blocks::map(pool, count, TIMER_GRAIN, |range| {
+            let mut block = TimerBlock::default();
+            for index in range {
+                let record = &view.records[view.awake[index] as usize];
+                let cell = unsafe { cells.get_mut(record.handle.index as usize) };
+                if let Some(body) = cell.value_mut(record.handle.generation) {
+                    view.update(index, record.island, body, &mut block);
+                }
             }
-            let allowed = settings.sleeping_enabled && body.can_sleep();
-            let resting = allowed && !moving;
-            let long_awake = *WorldAccess::awake_time_mut(body) > LONG_SETTLE_SECONDS
-                && sleep_velocity < LONG_SETTLE_SPEED;
-            if allowed && (!moving_fast || long_awake) {
-                *WorldAccess::linear_velocity_mut(body) *= SETTLE_DAMPING;
-                *WorldAccess::angular_velocity_mut(body) *= SETTLE_DAMPING;
+            block
+        });
+        let mut candidate = TimerBlock::default();
+        for block in found {
+            stats.longest_awake_seconds = stats
+                .longest_awake_seconds
+                .max(block.stats.longest_awake_seconds);
+            stats.long_awake_bodies += block.stats.long_awake_bodies;
+            stats.fastest_speed = stats.fastest_speed.max(block.stats.fastest_speed);
+            stats.moving_bodies += block.stats.moving_bodies;
+            stats.bodies_that_cannot_sleep += block.stats.bodies_that_cannot_sleep;
+            if block.stats.busiest_body_speed > stats.busiest_body_speed {
+                stats.busiest_body_speed = block.stats.busiest_body_speed;
+                stats.busiest_body_position = block.stats.busiest_body_position;
+                stats.busiest_body_cells = block.stats.busiest_body_cells;
             }
-            if allowed
-                && exceeds(angular_sleep_velocity, angular_limit)
-                && sleep_velocity < limit * RESET_FACTOR
-            {
-                *WorldAccess::angular_velocity_mut(body) *= SPIN_SETTLE_DAMPING;
-            }
-            let sleep_time = WorldAccess::sleep_time_mut(body);
-            if resting {
-                *sleep_time += time.dt;
-            } else if moving_fast || !allowed {
-                *sleep_time = 0.0;
-            }
-            let sleep_time = *sleep_time;
-            let island = &self.islands[record_island as usize];
-            *WorldAccess::island_mut(body) = island.bodies[0];
-            if sleep_time <= settings.time_to_sleep {
-                self.island_awake[record_island as usize] = 1;
-            } else if island.remove_count > 0
-                && (sleep_time > candidate_time
-                    || (sleep_time == candidate_time && record_island > candidate))
-            {
-                candidate = record_island;
-                candidate_time = sleep_time;
-            }
+            candidate.offer(block.candidate, block.candidate_time);
         }
+        let candidate = candidate.candidate;
 
         if self.settings.sleeping_enabled {
             self.split_island_id = candidate;
@@ -371,7 +478,7 @@ impl world::World {
                 .iter()
                 .rev()
                 .copied()
-                .filter(|&id| self.island_awake[id as usize] == 0)
+                .filter(|&id| self.island_awake[id as usize].load(Ordering::Relaxed) == 0)
                 .collect();
             for id in resting {
                 self.sleep_resting_island(id);

@@ -9,7 +9,7 @@ use crate::clouds::{CLOUD_SHADOW_SIZE, advance_cloud_offset};
 use crate::destination::{Backdrop, Output, PresentRect};
 use crate::device::Gpu;
 use crate::frame::{ExposureMode, ParticleLayer as Layer, RenderFrame, VoxelMemory};
-use crate::targets::{BLOOM_LEVELS, Targets};
+use crate::targets::{BLOOM_LEVELS, CLOUD_TILE, Targets};
 use crate::uniforms::{
     FrameHistory, adapt_exposure, auto_exposure_factor, jitter_of, jittered_view_projection,
 };
@@ -21,6 +21,8 @@ use crate::world::clouds::{CloudNoise, DETAIL_SIZE, SHAPE_SIZE, WEATHER_SIZE};
 use crate::world::debug::LinePass;
 use crate::world::foliage::FoliagePass;
 use crate::world::frame_buffers::{FrameBuffers, UploadOptions};
+use crate::world::joined;
+use crate::world::layout::frame_layout;
 use crate::world::particles::{ParticleBatch, ParticlePass};
 use crate::world::pipelines::Pipelines;
 use crate::world::profile::{GpuProfile, Timings, ZoneRecorder};
@@ -31,6 +33,11 @@ const FOCUS_SPEED: f32 = 12.0;
 
 /// The longest motion blur streak as a share of the image height.
 const MAX_MOTION_SHARE: f32 = 0.04;
+
+/// The largest depth of field blur radius in pixels the gather is given: its
+/// walk outward is compiled without a loop counter, so the radius it walks to
+/// has to be finite.
+const MAX_BLUR_RADIUS: f32 = 64.0;
 
 /// The block the depth of field and motion blur passes read.
 #[repr(C)]
@@ -147,6 +154,9 @@ pub struct WorldRenderer {
     /// The fog distance of the froxel volume the last frame drew, so its
     /// history may be reprojected; none when it drew no fog.
     fog_rendered: Option<f32>,
+    /// The submission of the last frame's passes, which the next frame waits
+    /// for before it adopts what that frame measured.
+    submitted: Option<wgpu::SubmissionIndex>,
 }
 
 /// What a frame records besides the renderer's own state.
@@ -157,8 +167,6 @@ struct Recording<'a> {
     output: &'a Output<'a>,
     /// The rectangle it fills.
     rect: PresentRect,
-    /// Whether the exposure meter runs.
-    wants_meter: bool,
     /// Whether the fog passes run.
     fog: bool,
     /// The post effects that run.
@@ -167,31 +175,56 @@ struct Recording<'a> {
     debug: Option<(wgpu::BindGroup, u32)>,
 }
 
+/// A frame whose passes are recorded and not yet submitted.
+pub struct RecordedFrame {
+    /// The passes, finished: turning the recording into the commands of the
+    /// backend is most of what recording costs.
+    passes: wgpu::CommandBuffer,
+    /// The GPU zones recorded so far, when the frame is profiled.
+    zones: ZoneRecorder,
+    /// The profile frame number the zones are filed under.
+    profiled: Option<u64>,
+    /// Whether the fog passes ran.
+    fog: bool,
+}
+
 impl WorldRenderer {
-    /// Builds a renderer that draws into targets of `format`.
+    /// Builds a renderer that draws into targets of `format`. The buffers,
+    /// the pipelines and the particle, foliage and water passes are built
+    /// side by side on threads of their own: the time goes to the driver
+    /// compiling their shaders, which it does as well for several at once.
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
-        let buffers = FrameBuffers::new(gpu);
-        let pipelines = Pipelines::new(
-            &gpu.device,
-            buffers.layout(),
-            format,
-            gpu.has_early_depth_test(),
-        );
+        let layout = frame_layout(&gpu.device);
         let present = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("present rectangle"),
             size: size_of::<[f32; 4]>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let (buffers, particles, foliage, water, pipelines) = std::thread::scope(|scope| {
+            let buffers = scope.spawn(|| FrameBuffers::new(gpu, layout.clone()));
+            let particles = scope.spawn(|| ParticlePass::new(gpu, &layout));
+            let foliage = scope.spawn(|| FoliagePass::new(gpu, &layout));
+            let water = scope.spawn(|| WaterPass::new(gpu, &layout));
+            let pipelines =
+                Pipelines::new(&gpu.device, &layout, format, gpu.has_early_depth_test());
+            (
+                joined(buffers),
+                joined(particles),
+                joined(foliage),
+                joined(water),
+                pipelines,
+            )
+        });
         Self {
-            debug: LinePass::new(&gpu.device, buffers.layout(), format),
+            debug: LinePass::new(&gpu.device, &layout, format),
             profile: Timings::new(gpu),
             present,
             clouds_rendered: false,
             fog_rendered: None,
-            particles: ParticlePass::new(gpu, buffers.layout()),
-            foliage: FoliagePass::new(gpu, buffers.layout()),
-            water: WaterPass::new(gpu, buffers.layout()),
+            particles,
+            foliage,
+            water,
             buffers,
             pipelines,
             cloud_noise: CloudNoise::new(&gpu.device),
@@ -200,6 +233,7 @@ impl WorldRenderer {
             bindings: None,
             history: FrameHistory::default(),
             meter: Meter::Idle,
+            submitted: None,
         }
     }
 
@@ -212,6 +246,33 @@ impl WorldRenderer {
     /// Frames rendered since the history was last reset.
     pub fn frame_index(&self) -> u32 {
         self.history.frame_index
+    }
+
+    /// Blocks until the GPU has finished the frame submitted last, and no
+    /// longer: the passes a frame being recorded has submitted ahead of the
+    /// rest may still be running. Returns at once before the first frame.
+    pub fn wait_for_frame(&self, gpu: &Gpu) {
+        if let Some(index) = &self.submitted {
+            let _ = gpu.device.poll(wgpu::PollType::Wait {
+                submission_index: Some(index.clone()),
+                timeout: None,
+            });
+        }
+    }
+
+    /// Writes the frame block of `frame` with the exposure the renderer
+    /// holds now.
+    fn write_frame_block(&self, gpu: &Gpu, frame: &RenderFrame<'_>, profiled: bool) {
+        self.buffers.write_uniforms(
+            gpu,
+            frame,
+            &self.history,
+            self.particles.volume(),
+            UploadOptions {
+                particles_enabled: self.particles.draws_scene(),
+                profile_rays: profiled,
+            },
+        );
     }
 
     /// Forgets every temporal history: the next frame starts accumulation,
@@ -254,12 +315,13 @@ impl WorldRenderer {
     }
 
     /// Adopts the exposure the meter measured, once its readback is complete;
-    /// one frame in flight, as the renderer reads it after the fence.
+    /// one frame in flight, as the renderer reads it after the fence of the
+    /// frame that measured it.
     fn collect_exposure(&mut self, gpu: &Gpu, frame: &RenderFrame<'_>) {
         let Meter::Pending(ready) = &self.meter else {
             return;
         };
-        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        self.wait_for_frame(gpu);
         if !ready.load(Ordering::Acquire) {
             return;
         }
@@ -308,9 +370,34 @@ impl WorldRenderer {
     /// Renders `frame` into `output`: at the frame's own extent, whatever the
     /// size of the target, filling the output's rectangle of it. The exposure
     /// the meter measured in the frame before is waited for when there is
-    /// one; keeping a single frame in flight is the caller's, which waits for
-    /// the GPU before each frame as the renderer waited on its fence.
+    /// one. A caller that keeps a single frame in flight records the frame
+    /// with [`WorldRenderer::record_frame`], waits for the frame before with
+    /// [`WorldRenderer::wait_for_frame`] and submits it with
+    /// [`WorldRenderer::submit_frame`] instead, so that the recording is
+    /// done by the time the GPU is free.
     pub fn render_to(&mut self, gpu: &Gpu, frame: &RenderFrame<'_>, output: Output<'_>) {
+        if let Some(recorded) = self.record_frame(gpu, frame, output) {
+            self.submit_frame(gpu, frame, recorded);
+        }
+    }
+
+    /// Uploads `frame` and records every pass of it into `output`, without
+    /// waiting for the GPU, so it may run while the frame before is still
+    /// being drawn. The passes that read nothing the frame before measures,
+    /// from the world volume to the water, are submitted here, with
+    /// a frame block that holds the exposure as it stands: the GPU goes on
+    /// with them the moment the frame before is done, while the exposure is
+    /// read back and the rest is submitted. Only a frame that builds the
+    /// images anew, the first one or one of another size, waits first for
+    /// the exposure the frame before measured. Returns the recording of the
+    /// rest for [`WorldRenderer::submit_frame`], or nothing when there is
+    /// nothing to draw into.
+    pub fn record_frame(
+        &mut self,
+        gpu: &Gpu,
+        frame: &RenderFrame<'_>,
+        output: Output<'_>,
+    ) -> Option<RecordedFrame> {
         let extent = (frame.extent.width.max(1), frame.extent.height.max(1));
         let profiled = output.profile;
         self.profile.collect(gpu, false);
@@ -323,9 +410,11 @@ impl WorldRenderer {
             .targets
             .as_ref()
             .is_none_or(|targets| targets.extent != extent);
-        self.collect_exposure(gpu, frame);
-        if environment.exposure_mode != ExposureMode::Auto {
-            self.history.auto_exposure = 0.0;
+        if resized
+            || self.bindings.is_none()
+            || self.bound_generation != self.cloud_noise.generation
+        {
+            self.collect_exposure(gpu, frame);
         }
         let offset = advance_cloud_offset(self.history.cloud_offset, frame);
         self.history.cloud_motion = offset - self.history.cloud_offset;
@@ -339,29 +428,16 @@ impl WorldRenderer {
             self.history.frame_index = 0;
         }
         self.ensure_targets(gpu, extent);
-        let Some(position) = self
+        let position = self
             .targets
             .as_ref()
-            .map(|targets| targets.position.view.clone())
-        else {
-            return;
-        };
+            .map(|targets| targets.position.view.clone())?;
         self.particles
             .prepare(gpu, ParticleBatch::build(frame), &position);
-        self.buffers.upload(
-            gpu,
-            frame,
-            &self.history,
-            self.particles.volume(),
-            UploadOptions {
-                particles_enabled: self.particles.draws_scene(),
-                profile_rays: profiled.is_some(),
-            },
-        );
+        self.buffers.upload(gpu, frame, self.particles.volume());
         self.foliage
             .prepare(gpu, frame, self.buffers.foliage_grid());
         self.water.prepare(gpu, frame);
-        self.write_bloom_params(gpu, frame);
         self.write_post_params(gpu, frame);
         let rect = output.rect();
         gpu.queue.write_buffer(
@@ -379,31 +455,79 @@ impl WorldRenderer {
             let group = self.debug.prepare(gpu, lines, &position, &self.present);
             (group, lines.len() as u32)
         });
+        let mut early = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("world frame start"),
+            });
+        let mut zones = match profiled {
+            Some(_) => self.profile.begin(gpu, &mut early),
+            None => ZoneRecorder::disabled(),
+        };
+        let recording = Recording {
+            frame,
+            output: &output,
+            rect,
+            fog,
+            post: PostPlan::of(frame),
+            debug,
+        };
+        self.write_frame_block(gpu, frame, profiled.is_some());
+        self.record_start(&mut early, &recording, &mut zones);
+        gpu.queue.submit(std::iter::once(early.finish()));
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("world frame"),
             });
-        let mut zones = match profiled {
-            Some(_) => self.profile.begin(gpu, &mut encoder),
-            None => ZoneRecorder::disabled(),
-        };
+        self.record(&mut encoder, &recording, &mut zones);
+        Some(RecordedFrame {
+            passes: encoder.finish(),
+            zones,
+            profiled,
+            fog,
+        })
+    }
+
+    /// Submits what [`WorldRenderer::record_frame`] recorded of `frame` and
+    /// did not submit itself. What the frame takes from the one before, the
+    /// exposure its meter measured, is adopted first, waiting for that
+    /// frame's readback when it is still on its way; a caller that keeps a
+    /// single frame in flight has waited for that frame by now. The frame
+    /// block and the bloom thresholds, which hold the exposure, are written
+    /// here, and the exposure meter of this frame is recorded behind its
+    /// other passes.
+    pub fn submit_frame(&mut self, gpu: &Gpu, frame: &RenderFrame<'_>, recorded: RecordedFrame) {
+        let RecordedFrame {
+            passes,
+            mut zones,
+            profiled,
+            fog,
+        } = recorded;
+        let environment = &frame.environment;
+        self.collect_exposure(gpu, frame);
+        if environment.exposure_mode != ExposureMode::Auto {
+            self.history.auto_exposure = 0.0;
+        }
+        self.write_frame_block(gpu, frame, profiled.is_some());
+        self.write_bloom_params(gpu, frame);
         let wants_meter =
             environment.exposure_mode == ExposureMode::Auto && matches!(self.meter, Meter::Idle);
-        let recording = Recording {
-            frame,
-            output: &output,
-            rect,
-            wants_meter,
-            fog,
-            post: PostPlan::of(frame),
-            debug,
-        };
-        self.record(&mut encoder, &recording, &mut zones);
-        if let Some(frame_number) = profiled {
-            self.profile.finish(&mut encoder, zones, frame_number);
-        }
-        gpu.queue.submit([encoder.finish()]);
+        let tail = (wants_meter || profiled.is_some()).then(|| {
+            let mut tail = gpu
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("world frame tail"),
+                });
+            if wants_meter {
+                self.record_meter(&mut tail, &mut zones);
+            }
+            if let Some(frame_number) = profiled {
+                self.profile.finish(&mut tail, zones, frame_number);
+            }
+            tail.finish()
+        });
+        self.submitted = Some(gpu.queue.submit(std::iter::once(passes).chain(tail)));
         if profiled.is_some() {
             self.profile.submitted();
         }
@@ -422,6 +546,30 @@ impl WorldRenderer {
         self.history.frame_index = self.history.frame_index.wrapping_add(1);
     }
 
+    /// Records the exposure meter over the anti-aliased colour of the frame
+    /// being submitted, and the copy of what it measured into the buffer the
+    /// next frame reads back.
+    fn record_meter(&self, encoder: &mut wgpu::CommandEncoder, zones: &mut ZoneRecorder) {
+        let Some(bindings) = self.bindings.as_ref() else {
+            return;
+        };
+        let parity = (self.history.frame_index & 1) as usize;
+        zones.zone(encoder, "exposure meter", |encoder, _| {
+            self.pipelines.exposure.dispatch_one(
+                encoder,
+                self.buffers.group(),
+                &bindings.exposure[parity],
+            );
+            encoder.copy_buffer_to_buffer(
+                &bindings.meter,
+                0,
+                &bindings.meter_readback,
+                0,
+                METER_BYTES,
+            );
+        });
+    }
+
     /// Takes the GPU profiles of the profiled frames whose results have come
     /// back, without waiting for the GPU.
     pub fn take_profiles(&mut self, gpu: &Gpu) -> Vec<GpuProfile> {
@@ -432,7 +580,7 @@ impl WorldRenderer {
     /// Waits for the results of every profiled frame still in flight and
     /// returns every profile not yet taken.
     pub fn finish_profile(&mut self, gpu: &Gpu) -> Vec<GpuProfile> {
-        self.profile.flush(gpu);
+        self.profile.flush(gpu, self.submitted.as_ref());
         self.profile.take()
     }
 
@@ -469,7 +617,8 @@ impl WorldRenderer {
         );
     }
 
-    /// Records the cloud march and its resolve.
+    /// Records the cloud mask, the march of the cells it leaves and the
+    /// resolve.
     fn record_clouds(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -478,6 +627,17 @@ impl WorldRenderer {
         parity: usize,
     ) {
         let group = self.buffers.group();
+        self.pipelines.cloud_mask.dispatch_groups(
+            encoder,
+            group,
+            &bindings.cloud_mask,
+            None,
+            (
+                targets.cloud_extent.0.div_ceil(CLOUD_TILE),
+                targets.cloud_extent.1.div_ceil(CLOUD_TILE),
+                1,
+            ),
+        );
         self.pipelines.cloud_march.dispatch(
             encoder,
             group,
@@ -558,7 +718,11 @@ impl WorldRenderer {
             focus_inverse: 1.0 / depth_of_field.focus_distance.max(1e-3),
             auto_focus: u32::from(depth_of_field.auto_focus),
             blur_scale: depth_of_field.aperture * height,
-            max_radius: depth_of_field.max_radius,
+            max_radius: if depth_of_field.max_radius.is_finite() {
+                depth_of_field.max_radius.clamp(0.0, MAX_BLUR_RADIUS)
+            } else {
+                0.0
+            },
             focus_blend,
             shutter: environment.motion_blur.shutter,
             max_motion: MAX_MOTION_SHARE * height,
@@ -648,8 +812,11 @@ impl WorldRenderer {
         self.meter = Meter::Pending(ready);
     }
 
-    /// Records every pass of a frame.
-    fn record(
+    /// Records the passes of a frame that read nothing the frame before
+    /// measures and nothing the passes after them write: the world volume,
+    /// the sky light, the cloud shadow, the cover map, the primary rays, the
+    /// light clusters, the fog, the clouds, the particles and the water.
+    fn record_start(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         recording: &Recording<'_>,
@@ -703,20 +870,6 @@ impl WorldRenderer {
                 (tiles_x, tiles_y, 1),
             );
         });
-        zones.zone(encoder, "diffuse light", |encoder, _| {
-            pipelines.diffuse_light.dispatch(
-                encoder,
-                group,
-                &bindings.diffuse_light,
-                None,
-                visibility,
-            );
-        });
-        zones.zone(encoder, "denoise", |encoder, _| {
-            pipelines
-                .denoise
-                .dispatch(encoder, group, &bindings.denoise[parity], None, visibility);
-        });
         if recording.fog {
             zones.zone(encoder, "fog", |encoder, zones| {
                 self.record_fog(encoder, zones, bindings, parity, visibility);
@@ -739,6 +892,52 @@ impl WorldRenderer {
                 );
             }
         });
+        zones.zone(encoder, "water", |encoder, _| {
+            self.water.record(
+                encoder,
+                group,
+                [&targets.water_surface.view, &targets.water_flow.view],
+                &targets.depth.view,
+            );
+        });
+    }
+
+    /// Records the passes of a frame that [`WorldRenderer::record_start`]
+    /// leaves: the light of the surfaces and everything from the reflections
+    /// on, which read the exposure.
+    fn record(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        recording: &Recording<'_>,
+        zones: &mut ZoneRecorder,
+    ) {
+        let (Some(targets), Some(bindings)) = (self.targets.as_ref(), self.bindings.as_ref())
+        else {
+            return;
+        };
+        let pipelines = &self.pipelines;
+        let group = self.buffers.group();
+        let parity = (self.history.frame_index & 1) as usize;
+        let frame = recording.frame;
+        let settings = &frame.environment;
+        let full = targets.extent;
+        let visibility = targets.visibility_extent;
+
+        let weather = weather_flags(frame);
+        zones.zone(encoder, "diffuse light", |encoder, _| {
+            pipelines.diffuse_light.dispatch(
+                encoder,
+                group,
+                &bindings.diffuse_light,
+                None,
+                visibility,
+            );
+        });
+        zones.zone(encoder, "denoise", |encoder, _| {
+            pipelines
+                .denoise
+                .dispatch(encoder, group, &bindings.denoise[parity], None, visibility);
+        });
         zones.zone(encoder, "reflections", |encoder, _| {
             pipelines.reflection.dispatch(
                 encoder,
@@ -746,14 +945,6 @@ impl WorldRenderer {
                 &bindings.reflection[parity],
                 None,
                 visibility,
-            );
-        });
-        zones.zone(encoder, "water", |encoder, _| {
-            self.water.record(
-                encoder,
-                group,
-                [&targets.water_surface.view, &targets.water_flow.view],
-                &targets.depth.view,
             );
         });
         zones.zone(encoder, "composite hdr", |encoder, _| {
@@ -776,20 +967,6 @@ impl WorldRenderer {
                 .taa
                 .dispatch(encoder, group, &bindings.taa[parity], None, full);
         });
-        if recording.wants_meter {
-            zones.zone(encoder, "exposure meter", |encoder, _| {
-                pipelines
-                    .exposure
-                    .dispatch_one(encoder, group, &bindings.exposure[parity]);
-                encoder.copy_buffer_to_buffer(
-                    &bindings.meter,
-                    0,
-                    &bindings.meter_readback,
-                    0,
-                    METER_BYTES,
-                );
-            });
-        }
         self.record_post(encoder, zones, targets, bindings, parity, recording.post);
         let source = if recording.post.any() {
             POST_SOURCE

@@ -112,6 +112,8 @@ pub struct Bindings {
     pub cloud_noise_params: [Params; 3],
     /// For the cloud shadow pass.
     pub cloud_shadow: wgpu::BindGroup,
+    /// For the cloud mask.
+    pub cloud_mask: wgpu::BindGroup,
     /// For the cloud march.
     pub cloud_march: wgpu::BindGroup,
     /// For the cloud resolve, by frame parity.
@@ -477,10 +479,20 @@ impl Bindings {
             "cloud shadow",
             &[cloud_shadow],
         );
+        let cloud_mask = texture_group(
+            device,
+            "cloud mask",
+            pipelines.cloud_mask.layout(),
+            &[&t.position.view, &t.cloud_mask.view],
+        );
         let cloud_march = sampled(
             pipelines.cloud_march.layout(),
             "cloud march",
-            &[&t.cloud_light.view, &t.cloud_sky_visibility.view],
+            &[
+                &t.cloud_light.view,
+                &t.cloud_sky_visibility.view,
+                &t.cloud_mask.view,
+            ],
         );
         let cloud_resolve = [0, 1].map(|parity| {
             texture_group(
@@ -506,6 +518,7 @@ impl Bindings {
             cloud_noise,
             cloud_noise_params,
             cloud_shadow,
+            cloud_mask,
             cloud_march,
             cloud_resolve,
             fog_light,

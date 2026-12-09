@@ -82,6 +82,12 @@ const PARALLEL_THRESHOLD: usize = 512;
 /// Contacts per block when preparing constraints.
 const PREPARE_GRAIN: usize = 128;
 
+/// Contacts per block when listing the constraint entries.
+const ENTRY_GRAIN: usize = 512;
+
+/// Bodies per block when building the solver bodies.
+const BUILD_BODY_GRAIN: usize = 256;
+
 /// Bundles per block when storing constraints.
 const STORE_BUNDLE_GRAIN: usize = 64;
 
@@ -158,6 +164,10 @@ pub struct Inputs<'a> {
     pub context: Context,
     /// Worker pool, or none to solve on the calling thread.
     pub pool: Option<&'a Pool>,
+    /// The most touching contacts a group of bodies joined by contacts can
+    /// hold, when the caller knows a bound, and zero otherwise. A solve with
+    /// a group too large to batch is not searched for small groups.
+    pub largest_island: usize,
 }
 
 /// Wall-clock time of each phase of the last solve, in milliseconds.
@@ -231,7 +241,7 @@ impl Solver {
         self.width = LaneWidth::select(self.lane_preference);
         let mut mark = Instant::now();
         self.zone_begin(profile::ZONE_PREPARE_CONTACTS);
-        self.build_bodies(inputs.bodies, &context);
+        self.build_bodies(inputs.bodies, &context, inputs.pool);
         self.prepare_constraints(inputs);
         self.plan_stages(&context);
         self.zone_end();
@@ -286,18 +296,28 @@ impl Solver {
 
     /// Copies the active bodies into the state and property arrays, followed
     /// by one zeroed dummy slot, and forgets the static slots of the previous
-    /// step.
-    pub fn build_bodies(&mut self, bodies: &[BodyInput], context: &Context) {
+    /// step. The bodies are copied in blocks, on the pool when one is given
+    /// and there are at least two blocks of them.
+    ///
+    /// Sound because each block writes its own range of both arrays.
+    pub fn build_bodies(&mut self, bodies: &[BodyInput], context: &Context, pool: Option<&Pool>) {
         let count = bodies.len() as u32;
         self.writable_count = count;
         self.dummy_index = count;
-        self.states.clear();
-        self.props.clear();
-        for input in bodies {
-            self.states.push(body_state_from_input(input));
-            self.props
-                .push(BodyProps::from_input(input, context.gravity, context.h));
-        }
+        self.states.resize(bodies.len(), BodyState::default());
+        self.props.resize(bodies.len(), BodyProps::default());
+        let states = shared::Slice::new(&mut self.states);
+        let props = shared::Slice::new(&mut self.props);
+        blocks::run_split(pool, bodies.len(), BUILD_BODY_GRAIN, |range| {
+            let block_states = unsafe { states.range_mut(range.clone()) };
+            let block_props = unsafe { props.range_mut(range.clone()) };
+            for ((state, props), input) in
+                block_states.iter_mut().zip(block_props).zip(&bodies[range])
+            {
+                *state = body_state_from_input(input);
+                *props = BodyProps::from_input(input, context.gravity, context.h);
+            }
+        });
         self.states.push(BodyState::default());
         self.props.push(BodyProps::default());
     }
@@ -330,41 +350,64 @@ impl Solver {
     }
 
     /// Lists the contacts colour by colour with their body slots and records
-    /// where each colour starts. Static bodies receive read-only slots in the
-    /// order their contacts are first met.
+    /// where each colour starts. The contacts are read in blocks, on the pool
+    /// when one is given and there are at least two blocks of them; static
+    /// bodies then receive read-only slots in the order their contacts are
+    /// listed.
+    ///
+    /// Sound because each block writes its own range of the entries.
     pub fn collect_entries(
         &mut self,
         contacts: &[Contact],
         colors: &[&[u32]],
         body_local: &[u32],
         static_motions: &[KinematicMotion],
+        pool: Option<&Pool>,
     ) {
         let kept = self.dummy_index as usize + 1;
         self.states.truncate(kept);
         self.props.truncate(kept);
         self.static_lookup.clear();
         self.static_lookup.resize(static_motions.len(), NULL_INDEX);
-        self.entries.clear();
+        let mut total = 0;
         for (color, list) in colors.iter().enumerate().take(graph::COLOR_COUNT as usize) {
-            self.color_start[color] = self.entries.len() as u32;
-            for &index in *list {
+            self.color_start[color] = total as u32;
+            total += list.len();
+        }
+        self.color_start[graph::COLOR_COUNT as usize] = total as u32;
+        self.entries.resize(total, ConstraintEntry::default());
+        let entries = shared::Slice::new(&mut self.entries);
+        let color_start = &self.color_start;
+        blocks::run_split(pool, total, ENTRY_GRAIN, |range| {
+            let block = unsafe { entries.range_mut(range.clone()) };
+            let mut color = color_start[1..=graph::COLOR_COUNT as usize]
+                .partition_point(|&end| end as usize <= range.start);
+            for (offset, entry) in block.iter_mut().enumerate() {
+                let position = range.start + offset;
+                while position >= color_start[color + 1] as usize {
+                    color += 1;
+                }
+                let index = colors[color][position - color_start[color] as usize];
                 let contact = &contacts[index as usize];
-                let body_a = body_local[contact.shape_a.rigid.index as usize];
                 let b_fixed = contact.shape_b.is_static();
-                let body_b = if b_fixed {
-                    self.read_only_static(static_motions, contact.shape_b.fixed.index)
-                } else {
-                    body_local[contact.shape_b.rigid.index as usize]
-                };
-                self.entries.push(ConstraintEntry {
+                *entry = ConstraintEntry {
                     contact: index,
-                    body_a,
-                    body_b,
+                    body_a: body_local[contact.shape_a.rigid.index as usize],
+                    body_b: if b_fixed {
+                        contact.shape_b.fixed.index
+                    } else {
+                        body_local[contact.shape_b.rigid.index as usize]
+                    },
                     b_fixed,
-                });
+                };
+            }
+        });
+        for position in 0..total {
+            if self.entries[position].b_fixed {
+                let fixed = self.entries[position].body_b;
+                self.entries[position].body_b = self.read_only_static(static_motions, fixed);
             }
         }
-        self.color_start[graph::COLOR_COUNT as usize] = self.entries.len() as u32;
     }
 
     /// Returns the range of constraints of a colour, in entry order.
@@ -389,6 +432,7 @@ impl Solver {
             inputs.colors,
             inputs.body_local,
             inputs.static_motions,
+            inputs.pool,
         );
         self.scalars
             .resize(self.entries.len(), ScalarConstraint::default());
@@ -406,6 +450,7 @@ impl Solver {
         });
         self.independent_islands = pool.is_some()
             && self.width != LaneWidth::Scalar
+            && IslandPlan::may_fit(inputs.largest_island)
             && self.island_plan.build(
                 self.writable_count as usize,
                 &self.entries,

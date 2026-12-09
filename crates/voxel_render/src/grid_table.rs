@@ -205,6 +205,12 @@ pub fn build_occupancy(dims: GridDims, materials: &[u8]) -> Vec<u32> {
     words
 }
 
+/// The most voxels of a grid whose voxels and occupancy words, which follow
+/// each other in the voxel buffer, are written in one write: a blast makes
+/// hundreds of pieces in a frame, and a write costs more than the bytes of a
+/// small piece do.
+const JOINED_VOXELS: usize = 1 << 16;
+
 /// Voxels from which a grid's occupancy words are kept between updates, so
 /// that an edit of the grid can be written where it changed alone. A smaller
 /// grid is written whole, which costs little.
@@ -243,7 +249,9 @@ fn write_bit(level: &mut [u32], bit: u64, set: bool) {
 /// Brings the occupancy words of a grid up to date with voxels that changed
 /// inside `boxes` alone: the bricks the boxes touch are read again, and the
 /// blocks that hold those bricks are worked out from their bricks. The words
-/// are then those [`build_occupancy`] gives for `materials`.
+/// are then those [`build_occupancy`] gives for `materials`. A box that lies
+/// inside another, as the chips around a crater lie inside its box, is
+/// passed over.
 fn patch_occupancy(dims: GridDims, materials: &[u8], words: &mut [u32], boxes: &[VoxelBox]) {
     let brick_words = bit_words(level_bits(dims, BRICK_SHIFT)) as usize;
     if words.len() < brick_words {
@@ -265,20 +273,48 @@ fn patch_occupancy(dims: GridDims, materials: &[u8], words: &mut [u32], boxes: &
     };
     let side = 1 << BRICK_SHIFT;
     let per_block = 1 << (BLOCK_SHIFT - BRICK_SHIFT);
-    for (low, high) in boxes.iter().filter_map(|cells| clamped(dims, cells)) {
+    let clamped: Vec<([u32; 3], [u32; 3])> = boxes
+        .iter()
+        .filter_map(|cells| clamped(dims, cells))
+        .collect();
+    let inside = |inner: &([u32; 3], [u32; 3]), outer: &([u32; 3], [u32; 3])| {
+        (0..3).all(|axis| outer.0[axis] <= inner.0[axis] && inner.1[axis] <= outer.1[axis])
+    };
+    let alone = |at: usize| {
+        !clamped.iter().enumerate().any(|(other, cells)| {
+            other != at
+                && inside(&clamped[at], cells)
+                && (other < at || !inside(cells, &clamped[at]))
+        })
+    };
+    let mut solid: Vec<bool> = Vec::new();
+    for &(low, high) in clamped
+        .iter()
+        .enumerate()
+        .filter(|&(at, _)| alone(at))
+        .map(|(_, cells)| cells)
+    {
+        let first = low[0] >> BRICK_SHIFT;
+        let across =
+            (first * side) as usize..(((high[0] >> BRICK_SHIFT) + 1) * side).min(dims.x) as usize;
         for z in low[2] >> BRICK_SHIFT..=high[2] >> BRICK_SHIFT {
             for y in low[1] >> BRICK_SHIFT..=high[1] >> BRICK_SHIFT {
-                for x in low[0] >> BRICK_SHIFT..=high[0] >> BRICK_SHIFT {
-                    let across = (x * side) as usize..((x + 1) * side).min(dims.x) as usize;
-                    let solid = (z * side..((z + 1) * side).min(dims.z)).any(|cell_z| {
-                        (y * side..((y + 1) * side).min(dims.y)).any(|cell_y| {
-                            let row = (cell_z as usize * dims.y as usize + cell_y as usize)
-                                * dims.x as usize;
-                            materials
-                                .get(row + across.start..row + across.end)
-                                .is_some_and(|cells| cells.iter().any(|&material| material != 0))
-                        })
-                    });
+                solid.clear();
+                solid.resize(across.len().div_ceil(side as usize), false);
+                for cell_z in z * side..((z + 1) * side).min(dims.z) {
+                    for cell_y in y * side..((y + 1) * side).min(dims.y) {
+                        let row =
+                            (cell_z as usize * dims.y as usize + cell_y as usize) * dims.x as usize;
+                        let Some(cells) = materials.get(row + across.start..row + across.end)
+                        else {
+                            continue;
+                        };
+                        for (brick, cells) in solid.iter_mut().zip(cells.chunks(side as usize)) {
+                            *brick |= cells.iter().fold(0, |any, &material| any | material) != 0;
+                        }
+                    }
+                }
+                for (x, &solid) in (first..).zip(&solid) {
                     write_bit(bricks, brick_bit(x, y, z), solid);
                 }
             }
@@ -311,35 +347,229 @@ fn patch_occupancy(dims: GridDims, materials: &[u8], words: &mut [u32], boxes: &
     }
 }
 
+/// The stretches of the occupancy words of a grid of `dims` that
+/// [`patch_occupancy`] may change for `boxes`: the bricks, and then the
+/// blocks, of the layers from the lowest through the highest the boxes
+/// reach. None when no box lies in the grid.
+fn occupancy_stretches(dims: GridDims, boxes: &[VoxelBox]) -> Vec<std::ops::Range<usize>> {
+    let layers = boxes.iter().filter_map(|cells| clamped(dims, cells)).fold(
+        None,
+        |layers: Option<(u32, u32)>, (low, high)| {
+            Some(layers.map_or((low[2], high[2]), |(first, last)| {
+                (first.min(low[2]), last.max(high[2]))
+            }))
+        },
+    );
+    let Some((first, last)) = layers else {
+        return Vec::new();
+    };
+    let brick_words = bit_words(level_bits(dims, BRICK_SHIFT)) as usize;
+    let stretch = |shift: u32, base: usize| {
+        let layer = u64::from(cells_along(dims.x, shift)) * u64::from(cells_along(dims.y, shift));
+        let from = u64::from(first >> shift) * layer;
+        let to = (u64::from(last >> shift) + 1) * layer - 1;
+        base + (from >> 5) as usize..base + (to >> 5) as usize + 1
+    };
+    vec![stretch(BRICK_SHIFT, 0), stretch(BLOCK_SHIFT, brick_words)]
+}
+
+/// The changed voxels of the rows of grids, packed end to end, with where
+/// each stretch of them goes in the voxel buffer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Packed {
+    /// The voxels, four to a little endian word.
+    pub words: Vec<u32>,
+    /// For each stretch: its first word in the voxel buffer, its first word
+    /// among `words`, how many words it holds, and zero. No two stretches
+    /// name the same word of the voxel buffer.
+    pub stretches: Vec<[u32; 4]>,
+}
+
+/// Rows of the boxes of a grid from which its changed voxels are packed:
+/// fewer are written as the layers of the boxes, which a few writes do.
+const PACK_MIN_ROWS: usize = 256;
+
+/// Rows of the boxes of a grid up to which its changed voxels are packed.
+const PACK_MAX_ROWS: usize = 1 << 18;
+
+/// The most words of one packed stretch: a longer run of words is cut, so
+/// that no thread of the pass that puts them in place copies for long.
+const PACK_STRETCH_WORDS: usize = 256;
+
+/// Rows of the boxes of a grid from which its occupancy words are redone on
+/// a thread of their own while its voxels are written: both read the rows
+/// of the boxes, and for a hole in a building each takes a millisecond.
+const SPLIT_ROWS: usize = 4096;
+
+/// How many rows the boxes of a grid hold between them, a row once for each
+/// box that holds it.
+fn box_rows(grid: &Grid<'_>) -> usize {
+    grid.changed
+        .iter()
+        .filter_map(|cells| clamped(grid.dims, cells))
+        .map(|(low, high)| (high[2] - low[2] + 1) as usize * (high[1] - low[1] + 1) as usize)
+        .sum()
+}
+
+/// Writes the voxels of the boxes of a grid whose voxels start at word
+/// `first_word` of the voxel buffer: packed, when the buffer takes packed
+/// rows and packing pays, and as the layers of the boxes otherwise.
+fn write_changed(grid: &Grid<'_>, first_word: u32, voxels: &mut impl StoreBuffer) {
+    let packs = voxels
+        .packed()
+        .is_some_and(|packed| pack_rows(grid, first_word, packed));
+    if !packs {
+        write_voxel_boxes(grid, u64::from(first_word) * 4, voxels);
+    }
+}
+
+/// Packs the voxels of the rows of the boxes of a grid whose voxels start at
+/// word `first_word` of the voxel buffer: for each row a box reaches, the
+/// words from the first voxel a box holds of it through the last. Rows whose
+/// words overlap or follow each other become one run, so a word is packed
+/// once however many boxes hold it, and the last word of the grid is padded
+/// with empty voxels. Returns false, and packs nothing, when the boxes hold
+/// too few rows for packing to pay or too many to list.
+fn pack_rows(grid: &Grid<'_>, first_word: u32, packed: &mut Packed) -> bool {
+    let materials = grid.materials;
+    let dims = grid.dims;
+    let boxes: Vec<([u32; 3], [u32; 3])> = grid
+        .changed
+        .iter()
+        .filter_map(|cells| clamped(dims, cells))
+        .collect();
+    if !(PACK_MIN_ROWS..=PACK_MAX_ROWS).contains(&box_rows(grid)) {
+        return false;
+    }
+    let index = |x: u32, y: u32, z: u32| {
+        x as usize + dims.x as usize * (y as usize + dims.y as usize * z as usize)
+    };
+    let (low, high) = boxes.iter().fold(
+        ([u32::MAX; 2], [0; 2]),
+        |(low, high), (box_low, box_high)| {
+            (
+                [low[0].min(box_low[1]), low[1].min(box_low[2])],
+                [high[0].max(box_high[1]), high[1].max(box_high[2])],
+            )
+        },
+    );
+    let across = (high[0] - low[0] + 1) as usize;
+    let mut reached = vec![(u32::MAX, 0_u32); across * (high[1] - low[1] + 1) as usize];
+    for &(box_low, box_high) in &boxes {
+        for z in box_low[2]..=box_high[2] {
+            let layer = across * (z - low[1]) as usize;
+            let first = layer + (box_low[1] - low[0]) as usize;
+            let last = layer + (box_high[1] - low[0]) as usize;
+            for row in &mut reached[first..=last] {
+                *row = (row.0.min(box_low[0]), row.1.max(box_high[0]));
+            }
+        }
+    }
+    let spans = reached
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.0 <= row.1)
+        .map(|(place, row)| {
+            let y = low[0] + (place % across) as u32;
+            let z = low[1] + (place / across) as u32;
+            (index(row.0, y, z) / 4, index(row.1, y, z) / 4)
+        });
+    let mut pack = |first: usize, last: usize| {
+        let mut start = first;
+        while start <= last {
+            let end = (start + PACK_STRETCH_WORDS - 1).min(last);
+            let from = packed.words.len() as u32;
+            let bytes =
+                &materials[(start * 4).min(materials.len())..((end + 1) * 4).min(materials.len())];
+            let (whole, rest) = bytes.as_chunks::<4>();
+            packed
+                .words
+                .extend(whole.iter().map(|voxels| u32::from_le_bytes(*voxels)));
+            if !rest.is_empty() {
+                let mut padded = [0u8; 4];
+                padded[..rest.len()].copy_from_slice(rest);
+                packed.words.push(u32::from_le_bytes(padded));
+            }
+            let count = packed.words.len() as u32 - from;
+            packed
+                .stretches
+                .push([first_word + start as u32, from, count, 0]);
+            start = end + 1;
+        }
+    };
+    let mut open: Option<(usize, usize)> = None;
+    for (first, last) in spans {
+        open = match open {
+            Some((start, end)) if first <= end + 1 => Some((start, end.max(last))),
+            Some((start, end)) => {
+                pack(start, end);
+                Some((first, last))
+            }
+            None => Some((first, last)),
+        };
+    }
+    if let Some((start, end)) = open {
+        pack(start, end);
+    }
+    true
+}
+
+/// Bytes that may lie between two stretches of voxels for them to be written
+/// as one: sending that many voxels again costs less than another write.
+const JOIN_GAP_BYTES: usize = 2048;
+
 /// Writes the voxels of the boxes of a grid whose voxels start at byte
 /// `offset` of the voxel buffer: for each layer of a box, the words from its
-/// first voxel through its last. The last word of the grid is padded with
-/// empty voxels, as [`write_voxels`] pads it.
+/// first voxel through its last. Stretches that overlap, as those of boxes
+/// that do, or lie within [`JOIN_GAP_BYTES`] of each other are written as
+/// one, so a voxel is sent once however many boxes hold it. The last word of
+/// the grid is padded with empty voxels, as [`write_voxels`] pads it.
 fn write_voxel_boxes(grid: &Grid<'_>, offset: u64, target: &mut impl StoreBuffer) {
     let materials = grid.materials;
     let dims = grid.dims;
     let index = |x: u32, y: u32, z: u32| {
         x as usize + dims.x as usize * (y as usize + dims.y as usize * z as usize)
     };
-    for (low, high) in grid.changed.iter().filter_map(|cells| clamped(dims, cells)) {
-        for z in low[2]..=high[2] {
-            let start = index(low[0], low[1], z) & !3;
-            let end = ((index(high[0], high[1], z) | 3) + 1).min(materials.len());
-            let whole = if end == materials.len() {
-                end & !3
-            } else {
-                end
-            };
-            if start < whole {
-                target.write_bytes(offset + start as u64, &materials[start..whole]);
-            }
-            if whole.max(start) < end {
-                let rest = &materials[whole.max(start)..end];
-                let mut last = [0u8; 4];
-                last[..rest.len()].copy_from_slice(rest);
-                target.write_bytes(offset + whole.max(start) as u64, &last);
-            }
+    let mut stretches: Vec<(usize, usize)> = grid
+        .changed
+        .iter()
+        .filter_map(|cells| clamped(dims, cells))
+        .flat_map(|(low, high)| {
+            (low[2]..=high[2]).map(move |z| (index(low[0], low[1], z), index(high[0], high[1], z)))
+        })
+        .collect();
+    stretches.sort_unstable();
+    let mut write = |first: usize, last: usize| {
+        let start = first & !3;
+        let end = ((last | 3) + 1).min(materials.len());
+        let whole = if end == materials.len() {
+            end & !3
+        } else {
+            end
+        };
+        if start < whole {
+            target.write_bytes(offset + start as u64, &materials[start..whole]);
         }
+        if whole.max(start) < end {
+            let rest = &materials[whole.max(start)..end];
+            let mut last = [0u8; 4];
+            last[..rest.len()].copy_from_slice(rest);
+            target.write_bytes(offset + whole.max(start) as u64, &last);
+        }
+    };
+    let mut open: Option<(usize, usize)> = None;
+    for (first, last) in stretches {
+        open = match open {
+            Some((start, end)) if first <= end + JOIN_GAP_BYTES => Some((start, end.max(last))),
+            Some((start, end)) => {
+                write(start, end);
+                Some((first, last))
+            }
+            None => Some((first, last)),
+        };
+    }
+    if let Some((start, end)) = open {
+        write(start, end);
     }
 }
 
@@ -522,6 +752,13 @@ pub trait StoreBuffer {
     fn reserve_bytes(&mut self, bytes: u64) -> bool;
     /// Writes `bytes` at byte `offset`, inside what was reserved.
     fn write_bytes(&mut self, offset: u64, bytes: &[u8]);
+    /// Where the store packs the rows of a large grid that changed, when
+    /// the buffer can put packed rows in place itself, which costs it the
+    /// voxels that changed and not the rows they lie in; none when it
+    /// cannot, and the rows are written through [`StoreBuffer::write_bytes`].
+    fn packed(&mut self) -> Option<&mut Packed> {
+        None
+    }
 }
 
 /// The words of voxels a buffer limited to `limit_bytes` holds, which a word
@@ -795,20 +1032,37 @@ impl GridStore {
     }
 
     /// Brings the buffers up to date with `grids` and returns their records,
-    /// in the order of `grids`. A grid that fits neither a free range nor the
-    /// room left below a buffer's limit has no record: it holds no slot, is
-    /// counted in the change, and is tried again by the next update. Nothing
-    /// is reserved or written past a buffer's limit.
-    ///
-    /// A grid whose contents changed is given the palette that holds its
-    /// materials, which it shares with every other grid of the same
-    /// materials; a palette is written when the first grid takes it.
+    /// in the order of `grids`: [`GridStore::plan`], then
+    /// [`GridStore::write`].
+    #[cfg(test)]
     pub fn update(
         &mut self,
         grids: &[Grid<'_>],
         voxels: &mut impl StoreBuffer,
         palettes: &mut impl StoreBuffer,
     ) -> (Vec<Option<GridRecord>>, StoreChange) {
+        let (records, change, pending) = self.plan(grids, voxels, palettes);
+        self.write(grids, pending, voxels);
+        (records, change)
+    }
+
+    /// Gives every grid of `grids` its place in the buffers, grows the
+    /// buffers to hold them and writes the palettes, and returns the records
+    /// of the grids, in the order of `grids`, with the grids whose voxels
+    /// [`GridStore::write`] has yet to write. A grid that fits neither a free
+    /// range nor the room left below a buffer's limit has no record: it holds
+    /// no slot, is counted in the change, and is tried again by the next
+    /// update. Nothing is reserved or written past a buffer's limit.
+    ///
+    /// A grid whose contents changed is given the palette that holds its
+    /// materials, which it shares with every other grid of the same
+    /// materials; a palette is written when the first grid takes it.
+    pub fn plan(
+        &mut self,
+        grids: &[Grid<'_>],
+        voxels: &mut impl StoreBuffer,
+        palettes: &mut impl StoreBuffer,
+    ) -> (Vec<Option<GridRecord>>, StoreChange, Pending) {
         let limits = (
             voxel_word_limit(voxels.limit_bytes()),
             palette_limit(palettes.limit_bytes()),
@@ -818,6 +1072,7 @@ impl GridStore {
         change.contents = self.release_gone(grids);
 
         let mut dirty = Vec::new();
+        let mut bytes = 0;
         let mut written = Vec::new();
         let mut last: Option<LastPalette> = None;
         for (index, grid) in grids.iter().enumerate() {
@@ -847,6 +1102,19 @@ impl GridStore {
                         && held.is_some_and(|before| {
                             before.voxel_len == len && before.version == grid.changed_since
                         });
+                    bytes += if patch {
+                        grid.changed
+                            .iter()
+                            .filter_map(|cells| clamped(grid.dims, cells))
+                            .map(|(low, high)| {
+                                (high[2] - low[2] + 1) as usize
+                                    * (high[1] - low[1] + 1) as usize
+                                    * grid.dims.x as usize
+                            })
+                            .sum()
+                    } else {
+                        grid.materials.len()
+                    };
                     dirty.push((index, patch));
                 }
                 _ => {
@@ -878,9 +1146,33 @@ impl GridStore {
                 );
             }
         }
+        let records = grids
+            .iter()
+            .map(|grid| {
+                self.slot(grid.handle).map(|slot| {
+                    record_of(grid, slot.voxel_offset, slot.palette * PALETTE_SIZE as u32)
+                })
+            })
+            .collect();
+        (records, change, Pending { dirty, bytes })
+    }
+
+    /// Writes the voxels and the occupancy words of the grids a plan left to
+    /// write, `grids` being the grids the plan was made of. It reads the
+    /// places the plan gave them and writes nothing else, so it may run
+    /// beside whatever goes on with the records.
+    ///
+    /// A grid that names the boxes its voxels changed in, and whose
+    /// occupancy words are kept, has the voxels of the boxes written and the
+    /// stretch of its occupancy words the layers of the boxes take; any
+    /// other is written whole.
+    pub fn write(&mut self, grids: &[Grid<'_>], pending: Pending, voxels: &mut impl StoreBuffer) {
         let mut words = Vec::new();
-        for (index, patch) in dirty {
-            let grid = &grids[index];
+        let mut joined: Vec<u8> = Vec::new();
+        for (index, patch) in pending.dirty {
+            let Some(grid) = grids.get(index) else {
+                continue;
+            };
             let Some(slot) = self.slot(grid.handle).copied() else {
                 continue;
             };
@@ -892,12 +1184,30 @@ impl GridStore {
                     && kept.len() == occupancy_words(grid.dims) as usize
             });
             if let Some(kept) = kept {
-                write_voxel_boxes(grid, offset, voxels);
-                patch_occupancy(grid.dims, grid.materials, kept, grid.changed);
-                voxels.write_bytes(occupancy_offset, bytemuck::cast_slice(kept));
+                if box_rows(grid) >= SPLIT_ROWS {
+                    std::thread::scope(|scope| {
+                        let patching = scope.spawn(|| {
+                            patch_occupancy(grid.dims, grid.materials, kept, grid.changed);
+                        });
+                        write_changed(grid, slot.voxel_offset, voxels);
+                        if let Err(panic) = patching.join() {
+                            std::panic::resume_unwind(panic);
+                        }
+                    });
+                } else {
+                    write_changed(grid, slot.voxel_offset, voxels);
+                    patch_occupancy(grid.dims, grid.materials, kept, grid.changed);
+                }
+                for stretch in occupancy_stretches(grid.dims, grid.changed) {
+                    if let Some(changed) = kept.get(stretch.clone()) {
+                        voxels.write_bytes(
+                            occupancy_offset + stretch.start as u64 * 4,
+                            bytemuck::cast_slice(changed),
+                        );
+                    }
+                }
                 continue;
             }
-            write_voxels(grid.materials, offset, voxels, &mut words);
             let built;
             let occupancy = match grid.occupancy {
                 Some(prebuilt) if prebuilt.len() == occupancy_words(grid.dims) as usize => prebuilt,
@@ -906,23 +1216,39 @@ impl GridStore {
                     &built
                 }
             };
-            voxels.write_bytes(occupancy_offset, bytemuck::cast_slice(occupancy));
+            if cfg!(target_endian = "little") && grid.materials.len() <= JOINED_VOXELS {
+                joined.clear();
+                joined.extend_from_slice(grid.materials);
+                joined.resize(voxel_words(grid) as usize * 4, 0);
+                joined.extend_from_slice(bytemuck::cast_slice(occupancy));
+                voxels.write_bytes(offset, &joined);
+            } else {
+                write_voxels(grid.materials, offset, voxels, &mut words);
+                voxels.write_bytes(occupancy_offset, bytemuck::cast_slice(occupancy));
+            }
             if grid.materials.len() >= PATCH_MIN_VOXELS {
                 self.occupancy.insert(grid.handle.index, occupancy.to_vec());
             } else {
                 self.occupancy.remove(&grid.handle.index);
             }
         }
+    }
+}
 
-        let records = grids
-            .iter()
-            .map(|grid| {
-                self.slot(grid.handle).map(|slot| {
-                    record_of(grid, slot.voxel_offset, slot.palette * PALETTE_SIZE as u32)
-                })
-            })
-            .collect();
-        (records, change)
+/// The grids a plan of the store left to write.
+#[derive(Debug, Default)]
+pub struct Pending {
+    /// The place of each grid among the grids of the plan, with whether the
+    /// boxes it changed in are written and not the whole of it.
+    dirty: Vec<(usize, bool)>,
+    /// About how many bytes the writes copy.
+    bytes: usize,
+}
+
+impl Pending {
+    /// About how many bytes writing the grids copies.
+    pub const fn bytes(&self) -> usize {
+        self.bytes
     }
 }
 
@@ -1480,5 +1806,74 @@ mod tests {
         untrusted.changed_since = 1;
         store.update(&[untrusted], &mut voxel_buffer, &mut palettes);
         assert_eq!(voxel_buffer.bytes, reference_bytes(dims, &materials));
+    }
+
+    /// The packed rows of a grid, put into a buffer that holds the grid as
+    /// it was, give the grid as it is, and no word is named twice.
+    #[test]
+    fn packed_rows_give_the_words_of_the_grid() {
+        let dims = GridDims {
+            x: 50,
+            y: 37,
+            z: 43,
+        };
+        let count = (dims.x * dims.y * dims.z) as usize;
+        assert!(!count.is_multiple_of(4));
+        /// The words the voxels take, the last padded with empty voxels.
+        fn words_of(materials: &[u8]) -> Vec<u32> {
+            materials
+                .chunks(4)
+                .map(|voxels| {
+                    let mut word = [0u8; 4];
+                    word[..voxels.len()].copy_from_slice(voxels);
+                    u32::from_le_bytes(word)
+                })
+                .collect()
+        }
+        let before = vec![7u8; count];
+        let mut materials = before.clone();
+        let boxes = [
+            super::VoxelBox {
+                min: [10, 2, 3],
+                max: [30, 35, 40],
+            },
+            super::VoxelBox {
+                min: [25, 30, 38],
+                max: [49, 36, 42],
+            },
+        ];
+        for cells in &boxes {
+            for z in cells.min[2]..=cells.max[2] {
+                for y in cells.min[1]..=cells.max[1] {
+                    for x in cells.min[0]..=cells.max[0] {
+                        materials[(x + dims.x * (y + dims.y * z)) as usize] = (x % 5) as u8;
+                    }
+                }
+            }
+        }
+        let mut changed = grid(1, &materials);
+        changed.dims = dims;
+        changed.changed = &boxes;
+        let mut packed = super::Packed::default();
+        assert!(super::pack_rows(&changed, 5, &mut packed));
+        let mut buffer = vec![0u32; 5];
+        buffer.extend(words_of(&before));
+        let mut named = vec![false; buffer.len()];
+        for stretch in &packed.stretches {
+            for word in 0..stretch[2] as usize {
+                let to = stretch[0] as usize + word;
+                assert!(!std::mem::replace(&mut named[to], true), "word {to} twice");
+                buffer[to] = packed.words[stretch[1] as usize + word];
+            }
+        }
+        assert_eq!(buffer[5..], words_of(&materials));
+        assert!(packed.words.len() < count / 8);
+
+        let few = [super::VoxelBox {
+            min: [1, 1, 1],
+            max: [3, 3, 3],
+        }];
+        changed.changed = &few;
+        assert!(!super::pack_rows(&changed, 5, &mut packed));
     }
 }

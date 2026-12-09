@@ -61,6 +61,32 @@ impl Default for Static {
     }
 }
 
+/// Adds to `patched` a box in body space around each of the boxes of cells
+/// `changed` of a voxel shape, each from its lowest cell through its
+/// highest.
+fn note_patched(shape: &Cuboid, changed: &[([u32; 3], [u32; 3])], patched: &mut Vec<Cuboid>) {
+    let Some(voxels) = shape.voxels.as_ref() else {
+        return;
+    };
+    let half_cell = voxels.size() * 0.5;
+    for &(low, high) in changed {
+        let cell = |corner: [u32; 3]| {
+            let [x, y, z] = corner.map(|at| i32::try_from(at).unwrap_or(i32::MAX));
+            voxels.cell_center(x, y, z)
+        };
+        let (first, last) = (cell(low), cell(high));
+        patched.push(Cuboid {
+            half_extents: (last - first).abs() * 0.5 + Vec3::new(half_cell, half_cell, half_cell),
+            transform: Transform::new(
+                shape.transform.basis,
+                shape.transform.transform_point((first + last) * 0.5),
+            ),
+            material: Material::default(),
+            voxels: None,
+        });
+    }
+}
+
 impl Static {
     /// Creates a body with no shapes.
     pub fn new() -> Self {
@@ -139,27 +165,39 @@ impl Static {
             .voxels
             .as_mut()
             .ok_or(body::Error::ShapeIndexOutOfRange)?;
-        let voxels = Arc::make_mut(voxels);
-        patch(voxels);
-        let half_cell = voxels.size() * 0.5;
-        for &(low, high) in changed {
-            let cell = |corner: [u32; 3]| {
-                let [x, y, z] = corner.map(|at| i32::try_from(at).unwrap_or(i32::MAX));
-                voxels.cell_center(x, y, z)
-            };
-            let (first, last) = (cell(low), cell(high));
-            self.patched.push(Cuboid {
-                half_extents: (last - first).abs() * 0.5
-                    + Vec3::new(half_cell, half_cell, half_cell),
-                transform: Transform::new(
-                    shape.transform.basis,
-                    shape.transform.transform_point((first + last) * 0.5),
-                ),
-                material: Material::default(),
-                voxels: None,
-            });
-        }
+        patch(Arc::make_mut(voxels));
+        note_patched(shape, changed, &mut self.patched);
         Ok(())
+    }
+
+    /// Replaces the collision data of the voxel shape `index` with data of
+    /// the same extent that differs from it only inside the boxes of
+    /// `changed`, keeping the shape, its place in the broadphase and its
+    /// contacts as [`Static::patch_voxels`] does, and returns the data the
+    /// shape had. The new data may have been worked out on another thread
+    /// while the world was stepped with the old.
+    ///
+    /// # Errors
+    ///
+    /// [`body::Error::ShapeIndexOutOfRange`] when the body has no voxel shape
+    /// at `index`.
+    pub fn replace_voxels(
+        &mut self,
+        index: shape::Index,
+        voxels: Arc<VoxelCollision>,
+        changed: &[([u32; 3], [u32; 3])],
+    ) -> Result<Arc<VoxelCollision>, body::Error> {
+        let shape = self
+            .shapes
+            .get_mut(index as usize)
+            .ok_or(body::Error::ShapeIndexOutOfRange)?;
+        let held = shape
+            .voxels
+            .as_mut()
+            .ok_or(body::Error::ShapeIndexOutOfRange)?;
+        let before = std::mem::replace(held, voxels);
+        note_patched(shape, changed, &mut self.patched);
+        Ok(before)
     }
 
     /// Sets the pose, normalising the rotation through a quaternion. A pose

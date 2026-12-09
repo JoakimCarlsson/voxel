@@ -69,14 +69,44 @@ fn tight_bounds(body: &Transform, shape: &Cuboid, speculative: f32, travel: Vec3
 /// every step.
 const FAT_LEAD_STEPS: f32 = 3.0;
 
+/// Steps of travel beyond the coming one the fat box of a debris body
+/// reaches ahead.
+const DEBRIS_LEAD_STEPS: f32 = 8.0;
+
+/// Half diagonals of its shape the fat box of a debris body may reach ahead.
+const DEBRIS_LEAD_DIAGONALS: f32 = 6.0;
+
+/// Half diagonals of its shape the fat box of a debris body extends beyond
+/// its tight box on every side, which holds the box of a piece that tumbles
+/// in place.
+const DEBRIS_MARGIN_DIAGONALS: f32 = 0.5;
+
 /// Returns the fat box of a tight box of a body shape: grown by the shape's
 /// margin and stretched along `travel` by [`FAT_LEAD_STEPS`] more steps, but
 /// no farther than the half diagonal of the shape, so that a fast small body
-/// does not drag a box that overlaps everything along its way.
-fn fat_bounds(tight: &Aabb, shape: &Cuboid, travel: Vec3) -> Aabb {
-    let fat = tight.grow(shape_margin(shape));
-    let lead = travel * FAT_LEAD_STEPS;
-    let most = shape.half_extents.length();
+/// does not drag a box that overlaps everything along its way. A debris body
+/// pairs with the static shapes alone, of which a larger box meets few more
+/// than a small one, so its box is grown by [`DEBRIS_MARGIN_DIAGONALS`] half
+/// diagonals, reaches [`DEBRIS_LEAD_STEPS`] steps and
+/// [`DEBRIS_LEAD_DIAGONALS`] half diagonals ahead and is moved that much
+/// less often.
+fn fat_bounds(tight: &Aabb, shape: &Cuboid, travel: Vec3, debris: bool) -> Aabb {
+    let margin = if debris {
+        select_max(
+            shape_margin(shape),
+            DEBRIS_MARGIN_DIAGONALS * shape.half_extents.length(),
+        )
+    } else {
+        shape_margin(shape)
+    };
+    let fat = tight.grow(margin);
+    let (steps, diagonals) = if debris {
+        (DEBRIS_LEAD_STEPS, DEBRIS_LEAD_DIAGONALS)
+    } else {
+        (FAT_LEAD_STEPS, 1.0)
+    };
+    let lead = travel * steps;
+    let most = shape.half_extents.length() * diagonals;
     let length = lead.length();
     let lead = if length > most {
         lead * (most / length)
@@ -128,7 +158,7 @@ impl world::World {
         let travel = self.step_travel(body);
         for (shape_index, shape) in body.boxes().iter().enumerate() {
             let tight = tight_bounds(body.transform(), shape, speculative, travel);
-            let fat = fat_bounds(&tight, shape, Vec3::ZERO);
+            let fat = fat_bounds(&tight, shape, Vec3::ZERO, false);
             let reference = shape::Ref {
                 rigid: handle,
                 fixed: StaticHandle::default(),
@@ -179,6 +209,11 @@ impl world::World {
     /// narrowphase, and the body of that shape is woken when it sleeps, since
     /// what it rested on may be gone. Every other contact of the body keeps
     /// its manifold, and every other sleeping body goes on sleeping.
+    ///
+    /// The rigid shapes near a changed box are found in the broadphase and
+    /// their contacts with the body looked up by pair, so a body with
+    /// thousands of contacts costs no more than the few that are near. The
+    /// contacts are brought up to date in the order of the body's edge list.
     pub(crate) fn apply_static_patches(&mut self, handle: StaticHandle) {
         let body = self.static_bodies.at_mut(handle);
         if body.patched.is_empty() {
@@ -186,30 +221,55 @@ impl world::World {
         }
         let patched = std::mem::take(&mut body.patched);
         let transform = *body.transform();
+        let shape_count = body.boxes().len() as u32;
         let reach = self.speculative_distance();
-        let boxes: Vec<Aabb> = patched
-            .iter()
-            .map(|part| box_aabb(&world_pose(&transform, part)).grow(reach))
-            .collect();
         let slot = handle.index as usize;
         if slot >= self.contacts.static_edges.len() {
             return;
         }
-        for edge in 0..self.contacts.static_edges[slot].len() {
-            let id = (self.contacts.static_edges[slot][edge] >> 1) as usize;
-            let contact = self.contacts.contacts[id];
-            let fat = self.broad_phase.fat_aabb(contact.proxy_a);
-            if !boxes.iter().any(|changed| changed.overlaps(fat)) {
-                continue;
-            }
-            self.contacts.contacts[id].cache.valid = false;
-            for sibling in contact.siblings {
+        let mut near = std::mem::take(&mut self.patched_contacts);
+        near.clear();
+        let table = &self.contacts;
+        for part in &patched {
+            let changed = box_aabb(&world_pose(&transform, part)).grow(reach);
+            self.broad_phase.query_dynamic(&changed, |reference| {
+                for shape in 0..shape_count {
+                    let key = shape::pair_key(shape::Pair {
+                        a: *reference,
+                        b: shape::Ref {
+                            rigid: RigidHandle::default(),
+                            fixed: handle,
+                            shape,
+                        },
+                    });
+                    let Some(&id) = table.contact_index.get(&key) else {
+                        continue;
+                    };
+                    let contact = &table.contacts[id as usize];
+                    near.push((contact.edge_local[1], id));
+                    for sibling in contact.siblings {
+                        if sibling != NULL_LINK {
+                            near.push((table.contacts[sibling as usize].edge_local[1], sibling));
+                        }
+                    }
+                }
+                true
+            });
+        }
+        near.sort_unstable();
+        near.dedup();
+        for &(_, id) in &near {
+            let contact = &mut self.contacts.contacts[id as usize];
+            contact.cache.valid = false;
+            let (siblings, rigid) = (contact.siblings, contact.shape_a.rigid.index);
+            for sibling in siblings {
                 if sibling != NULL_LINK {
                     self.contacts.contacts[sibling as usize].cache.valid = false;
                 }
             }
-            self.wake_set_of_slot(contact.shape_a.rigid.index);
+            self.wake_set_of_slot(rigid);
         }
+        self.patched_contacts = near;
     }
 
     /// Moves the proxies of a kinematic body that left their fat boxes.
@@ -315,7 +375,7 @@ impl world::World {
                 if !self.broad_phase.fat_aabb(proxy).contains(&tight) {
                     moves.push(ProxyMove {
                         proxy,
-                        fat: fat_bounds(&tight, shape, travel),
+                        fat: fat_bounds(&tight, shape, travel, body.debris()),
                     });
                 }
             }

@@ -2620,6 +2620,7 @@ dependencies = [
  "voxel_document",
  "voxel_math",
  "voxel_slot",
+ "voxel_tasks",
 ]
 
 [[package]]

@@ -17,7 +17,7 @@ const SPLAT_WEIGHT: u64 = 2;
 
 /// Threads that start for every grid a splat writes, however few voxels it
 /// has, so the least a grid costs to splat, in voxels.
-const SPLAT_THREADS: u64 = 64 * 256;
+const SPLAT_THREADS: u64 = 256;
 
 /// How many cells are cleared for the cost of one test of a cell against a
 /// grid.
@@ -32,6 +32,30 @@ const LAST_BLOCK: i32 = 4096;
 
 /// Cells added around a grid's box on every side.
 const BOX_MARGIN: i32 = 1;
+
+/// The most voxels, solid or not, of a grid that is kept out of the volume
+/// while it moves: a fragment, a prop or a body of a few metres. A larger grid
+/// is written again every frame it moves in.
+const SMALL_VOXELS: u64 = 32_768;
+
+/// Frames a small grid must stay within a cell of where it was before it is
+/// written into the volume.
+const SETTLE_FRAMES: u8 = 3;
+
+/// Small grids that are taken out of the volume or written into it in one
+/// frame at most, under [`MAX_REGIONS`] so that their boxes are patched one
+/// by one and never united into a box around a whole cloud of them. The
+/// others wait their turn: one that left keeps its cells a few frames more,
+/// and one that came to rest is traced through the cell index meanwhile.
+const SMALL_BUDGET: u32 = 96;
+
+/// Cells along a side of the bins the grids are sorted into, across the
+/// ground, to find the grids that touch a region.
+const BIN_CELLS: i32 = 32;
+
+/// Bins a grid may touch and still be sorted into them; a grid that touches
+/// more, a building or the ground, is tested against every region.
+const WIDE_BINS: i32 = 16;
 
 /// A half open box of volume cells, from `min` inclusive to `max` exclusive.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -95,10 +119,129 @@ struct Entry {
     version: u64,
     /// Its pose version.
     transform_version: u64,
-    /// The cells it covered; none while it casts nothing.
+    /// The cells the volume holds it in; none while it casts nothing or is
+    /// kept out of the volume.
     cells: CellBox,
     /// How many voxels it has, which is what splatting it costs.
     voxels: u64,
+    /// Whether the volume holds the grid. A small grid in motion is kept out
+    /// of it and traced through the cell index.
+    held: bool,
+    /// Whether the cells the volume holds the grid in are out of date, and
+    /// wait for a frame with room to clear them.
+    stale: bool,
+    /// The box a grid kept out of the volume must stay in to come to rest.
+    resting: CellBox,
+    /// Frames it stayed in that box.
+    still: u8,
+}
+
+/// The grids that touch a box of cells, found through bins across the ground
+/// instead of a pass over every grid for every box.
+struct Bins {
+    /// Bins along X and Z.
+    dims: [i32; 2],
+    /// Where the grids of each bin start in `grids`, and one past the last.
+    starts: Vec<u32>,
+    /// The grids of every bin, a run for each.
+    grids: Vec<u32>,
+    /// The grids that touch too many bins to be sorted into them.
+    wide: Vec<u32>,
+}
+
+impl Bins {
+    /// The first and last bin a box touches along X and Z.
+    fn span(&self, cells: &CellBox) -> [i32; 4] {
+        let bin = |cell: i32, count: i32| cell.div_euclid(BIN_CELLS).clamp(0, count - 1);
+        [
+            bin(cells.min[0] - 1, self.dims[0]),
+            bin(cells.max[0], self.dims[0]),
+            bin(cells.min[2] - 1, self.dims[1]),
+            bin(cells.max[2], self.dims[1]),
+        ]
+    }
+
+    /// Sorts the grids the volume holds into bins.
+    fn new(entries: &[Entry], volume: &Placement) -> Self {
+        let along = |cells: u32| (cells.div_ceil(BIN_CELLS as u32) as i32).max(1);
+        let mut bins = Self {
+            dims: [along(volume.dims.x), along(volume.dims.z)],
+            starts: Vec::new(),
+            grids: Vec::new(),
+            wide: Vec::new(),
+        };
+        let count = (bins.dims[0] * bins.dims[1]) as usize;
+        let mut counts = vec![0_u32; count + 1];
+        let spans: Vec<Option<[i32; 4]>> = entries
+            .iter()
+            .map(|entry| {
+                (!entry.cells.is_empty())
+                    .then(|| bins.span(&entry.cells))
+                    .filter(|span| (span[1] - span[0] + 1) * (span[3] - span[2] + 1) <= WIDE_BINS)
+            })
+            .collect();
+        for (index, (entry, span)) in entries.iter().zip(&spans).enumerate() {
+            match span {
+                Some(span) => {
+                    for z in span[2]..=span[3] {
+                        for x in span[0]..=span[1] {
+                            counts[(z * bins.dims[0] + x) as usize] += 1;
+                        }
+                    }
+                }
+                None if !entry.cells.is_empty() => bins.wide.push(index as u32),
+                None => {}
+            }
+        }
+        let mut next = 0;
+        for slot in &mut counts {
+            let held = *slot;
+            *slot = next;
+            next += held;
+        }
+        bins.grids.resize(next as usize, 0);
+        let mut cursor = counts.clone();
+        for (index, span) in spans.iter().enumerate() {
+            let Some(span) = span else {
+                continue;
+            };
+            for z in span[2]..=span[3] {
+                for x in span[0]..=span[1] {
+                    let slot = &mut cursor[(z * bins.dims[0] + x) as usize];
+                    bins.grids[*slot as usize] = index as u32;
+                    *slot += 1;
+                }
+            }
+        }
+        bins.starts = counts;
+        bins
+    }
+
+    /// Appends the grids whose cells touch `cells` to `found`, in rising
+    /// order, each once.
+    fn touching(&self, entries: &[Entry], cells: &CellBox, found: &mut Vec<u32>) {
+        let first = found.len();
+        let span = self.span(cells);
+        found.extend_from_slice(&self.wide);
+        for z in span[2]..=span[3] {
+            for x in span[0]..=span[1] {
+                let bin = (z * self.dims[0] + x) as usize;
+                let run = self.starts[bin] as usize..self.starts[bin + 1] as usize;
+                found.extend_from_slice(&self.grids[run]);
+            }
+        }
+        found[first..].sort_unstable();
+        let mut kept = first;
+        for at in first..found.len() {
+            let grid = found[at];
+            let again = kept > first && found[kept - 1] == grid;
+            if !again && entries[grid as usize].cells.touches(cells) {
+                found[kept] = grid;
+                kept += 1;
+            }
+        }
+        found.truncate(kept);
+    }
 }
 
 /// The identity and versions of a grid, as the tracker compares them.
@@ -204,7 +347,25 @@ fn cast_cell_box(record: &GridRecord, volume: &Placement) -> CellBox {
     }
 }
 
-/// Whether the grid's world bounds lie entirely inside the volume.
+/// Whether a grid whose padded box is now `fresh` still lies within `cells`,
+/// a padded box it had before: it moved or turned by less than the cell of
+/// padding on every side.
+fn stays_within(fresh: &CellBox, cells: &CellBox) -> bool {
+    !fresh.is_empty()
+        && (0..3).all(|axis| {
+            fresh.min[axis] + BOX_MARGIN >= cells.min[axis]
+                && fresh.max[axis] - BOX_MARGIN <= cells.max[axis]
+        })
+}
+
+/// How far past a face of the volume a grid may reach and still be held
+/// whole, in metres: a thousandth of a voxel, which no cell centre lies in.
+/// A grid laid out to end on the face misses it by the rounding of its
+/// origin, and would otherwise be traced through the cell index for nothing.
+const FIT_SLACK_METERS: f32 = VOXEL_SIZE_METERS * 1e-3;
+
+/// Whether the grid's world bounds lie inside the volume, give or take
+/// [`FIT_SLACK_METERS`].
 pub fn grid_fits(record: &GridRecord, volume: &Placement) -> bool {
     let (low, high) = world_bounds(record);
     let end = volume.origin
@@ -213,18 +374,21 @@ pub fn grid_fits(record: &GridRecord, volume: &Placement) -> bool {
             volume.dims.y as f32,
             volume.dims.z as f32,
         ) * VOXEL_SIZE_METERS;
-    low.x >= volume.origin.x
-        && low.y >= volume.origin.y
-        && low.z >= volume.origin.z
-        && high.x <= end.x
-        && high.y <= end.y
-        && high.z <= end.z
+    low.x >= volume.origin.x - FIT_SLACK_METERS
+        && low.y >= volume.origin.y - FIT_SLACK_METERS
+        && low.z >= volume.origin.z - FIT_SLACK_METERS
+        && high.x <= end.x + FIT_SLACK_METERS
+        && high.y <= end.y + FIT_SLACK_METERS
+        && high.z <= end.z + FIT_SLACK_METERS
 }
 
 /// Unites boxes that overlap or touch while the box that holds two of them
-/// has few cells that neither held: at most half as many again as the two
-/// together. Boxes that only brush each other across a wide gap are left
-/// apart, so a cloud of debris does not chain into one box around all of it.
+/// has no more cells than the two together, so uniting never adds work: the
+/// boxes a body left and entered become one, and boxes that only brush each
+/// other stay apart. A looser rule compounds, each union taking in more
+/// empty space than the last, until a cloud of debris is one box around all
+/// of it; every box is filled by the same few dispatches however many there
+/// are, so there is nothing to gain by having fewer.
 fn merge(mut boxes: Vec<CellBox>) -> Vec<CellBox> {
     boxes.retain(|cells| !cells.is_empty());
     let mut merged = true;
@@ -237,7 +401,7 @@ fn merge(mut boxes: Vec<CellBox>) -> Vec<CellBox> {
                 }
                 let both = boxes[first].united(&boxes[second]);
                 let apart = boxes[first].cells() + boxes[second].cells();
-                if both.cells() * 2 <= apart * 3 {
+                if both.cells() <= apart {
                     boxes[first] = both;
                     boxes.remove(second);
                     merged = true;
@@ -306,6 +470,16 @@ impl Tracker {
     /// grids of the last frame are indexed by handle only once a grid is
     /// found to have moved in the table. A grid that kept its place, its
     /// versions and its casting keeps the cells worked out for it before.
+    ///
+    /// A grid of at most [`SMALL_VOXELS`] voxels is treated otherwise, so
+    /// that thousands of fragments in flight cost the volume nothing. It
+    /// keeps the cells it was written with while it stays within a cell of
+    /// them, however it shifts or turns there. Once it leaves them it is
+    /// taken out of the volume, its cells cleared, and [`Tracker::holds`]
+    /// says so, for the cell index to list it instead; it is written back
+    /// when it has stayed within a cell of one place for [`SETTLE_FRAMES`]
+    /// frames. A frame takes out and writes back [`SMALL_BUDGET`] grids at
+    /// most.
     pub fn update(
         &mut self,
         volume: &Placement,
@@ -319,6 +493,7 @@ impl Tracker {
         let mut dirty = Vec::new();
         let mut matched = vec![false; if same_volume { before.len() } else { 0 }];
         let mut places: Option<HashMap<GridHandle, usize>> = None;
+        let mut budget = SMALL_BUDGET;
         for (place, (key, record)) in grids.iter().zip(records).enumerate() {
             let old_place = if !same_volume {
                 None
@@ -344,8 +519,32 @@ impl Tracker {
                 matched[old_place] = true;
                 before[old_place]
             });
+            let voxels: u64 = record.dims.iter().map(|&side| u64::from(side)).product();
+            let entry = Entry {
+                handle: key.handle,
+                version: key.version,
+                transform_version: key.transform_version,
+                cells: CellBox::default(),
+                voxels,
+                held: true,
+                stale: false,
+                resting: CellBox::default(),
+                still: 0,
+            };
+            if same_volume && voxels <= SMALL_VOXELS {
+                let kept_place = old_place == Some(place);
+                entries.push(small_entry(
+                    entry,
+                    old.map(|old| (old, kept_place)),
+                    (record, volume),
+                    (&mut budget, &mut dirty),
+                ));
+                continue;
+            }
             let unchanged = old.filter(|old| {
                 old_place == Some(place)
+                    && old.held
+                    && !old.stale
                     && key.version == old.version
                     && key.transform_version == old.transform_version
                     && record.casts() != old.cells.is_empty()
@@ -357,6 +556,8 @@ impl Tracker {
             let edited = old.filter(|old| {
                 unchanged.is_none()
                     && old_place == Some(place)
+                    && old.held
+                    && !old.stale
                     && key.transform_version == old.transform_version
                     && !key.changed.is_empty()
                     && key.changed_since == old.version
@@ -375,13 +576,7 @@ impl Tracker {
                 }
                 dirty.push(cells);
             }
-            entries.push(Entry {
-                handle: key.handle,
-                version: key.version,
-                transform_version: key.transform_version,
-                cells,
-                voxels: record.dims.iter().map(|&side| u64::from(side)).product(),
-            });
+            entries.push(Entry { cells, ..entry });
         }
         dirty.extend(
             before
@@ -394,10 +589,26 @@ impl Tracker {
         self.entries = entries;
         self.spare = before;
         self.volume = Some(*volume);
-        if !same_volume {
-            return Update::Rebuild;
+        let update = if same_volume {
+            self.patch(merge(reduce(dirty)), volume)
+        } else {
+            Update::Rebuild
+        };
+        if update == Update::Rebuild {
+            for (entry, record) in self.entries.iter_mut().zip(records) {
+                entry.cells = cast_cell_box(record, volume);
+                entry.held = true;
+                entry.stale = false;
+            }
         }
-        self.patch(merge(reduce(dirty)), volume)
+        update
+    }
+
+    /// Whether the volume holds the grid at `place` of the table of the last
+    /// update, as far as the grid lies inside it; a small grid in motion is
+    /// not held, and neither is a grid past the table.
+    pub fn holds(&self, place: usize) -> bool {
+        self.entries.get(place).is_some_and(|entry| entry.held)
     }
 
     /// The update that fills `boxes` again, or a rebuild when that would cost
@@ -408,54 +619,176 @@ impl Tracker {
     /// which costs the cells times those grids: right for the small box
     /// around a moving body. A splat clears the region and writes every voxel
     /// of those grids, which costs the cells and the voxels: right for a
-    /// large region with hundreds of fragments in it.
+    /// large region with hundreds of fragments in it. A grid is splatted once
+    /// however many regions it touches, so once a region has chosen to splat
+    /// a grid, the other regions that grid touches count it as paid for.
     fn patch(&self, boxes: Vec<CellBox>, volume: &Placement) -> Update {
         if boxes.is_empty() {
             return Update::Idle;
         }
+        let splat_cost = |entry: &Entry| entry.voxels.max(SPLAT_THREADS) * SPLAT_WEIGHT;
         let total = u64::from(volume.dims.x) * u64::from(volume.dims.y) * u64::from(volume.dims.z);
         let every_voxel: u64 = self
             .entries
             .iter()
             .filter(|entry| !entry.cells.is_empty())
-            .map(|entry| entry.voxels.max(SPLAT_THREADS))
+            .map(splat_cost)
             .sum();
-        let rebuild_cost = total / CLEAR_DIVISOR + every_voxel * SPLAT_WEIGHT;
+        let rebuild_cost = total / CLEAR_DIVISOR + every_voxel;
         if boxes.len() > MAX_REGIONS {
             return Update::Rebuild;
         }
-        let mut candidates = Vec::new();
-        let mut cost = 0_u64;
-        let regions = boxes
+        let bins = Bins::new(&self.entries, volume);
+        let mut candidates: Vec<u32> = Vec::new();
+        let mut regions: Vec<Region> = boxes
             .into_iter()
             .map(|cells| {
                 let candidate_offset = candidates.len() as u32;
-                let mut voxels = 0_u64;
-                for (index, entry) in self.entries.iter().enumerate() {
-                    if !entry.cells.is_empty() && entry.cells.touches(&cells) {
-                        candidates.push(index as u32);
-                        voxels += entry.voxels.max(SPLAT_THREADS);
-                    }
-                }
+                bins.touching(&self.entries, &cells, &mut candidates);
+                let voxels: u64 = candidates[candidate_offset as usize..]
+                    .iter()
+                    .map(|&grid| splat_cost(&self.entries[grid as usize]))
+                    .sum();
                 let candidate_count = candidates.len() as u32 - candidate_offset;
-                let gather = cells.cells() * u64::from(candidate_count.max(1));
-                let splat = cells.cells() / CLEAR_DIVISOR + voxels * SPLAT_WEIGHT;
-                cost += gather.min(splat);
                 Region {
                     cells,
                     candidate_offset,
                     candidate_count,
-                    splat: splat < gather,
+                    splat: cells.cells() / CLEAR_DIVISOR + voxels
+                        < gather_cost(&cells, candidate_count),
                 }
             })
-            .collect::<Vec<Region>>();
-        if cost * 4 > rebuild_cost * 3 {
+            .collect();
+        let listed = |region: &Region| {
+            let first = region.candidate_offset as usize;
+            first..first + region.candidate_count as usize
+        };
+        let mut splatted = vec![false; self.entries.len()];
+        for region in regions.iter().filter(|region| region.splat) {
+            for &grid in &candidates[listed(region)] {
+                splatted[grid as usize] = true;
+            }
+        }
+        for region in regions.iter_mut().filter(|region| !region.splat) {
+            let unpaid: u64 = candidates[listed(region)]
+                .iter()
+                .filter(|&&grid| !splatted[grid as usize])
+                .map(|&grid| splat_cost(&self.entries[grid as usize]))
+                .sum();
+            if region.cells.cells() / CLEAR_DIVISOR + unpaid
+                < gather_cost(&region.cells, region.candidate_count)
+            {
+                region.splat = true;
+                for &grid in &candidates[listed(region)] {
+                    splatted[grid as usize] = true;
+                }
+            }
+        }
+        let filled: u64 = regions
+            .iter()
+            .map(|region| {
+                if region.splat {
+                    region.cells.cells() / CLEAR_DIVISOR
+                } else {
+                    gather_cost(&region.cells, region.candidate_count)
+                }
+            })
+            .sum();
+        let written: u64 = self
+            .entries
+            .iter()
+            .zip(&splatted)
+            .filter(|(_, splatted)| **splatted)
+            .map(|(entry, _)| splat_cost(entry))
+            .sum();
+        if (filled + written) * 4 > rebuild_cost * 3 {
             return Update::Rebuild;
         }
         Update::Patch {
             regions,
             candidates,
         }
+    }
+}
+
+/// What gathering a box from `candidates` grids costs, in tests of a cell
+/// against a grid.
+fn gather_cost(cells: &CellBox, candidates: u32) -> u64 {
+    cells.cells() * u64::from(candidates.max(1))
+}
+
+/// What the tracker remembers of a small grid after a frame, given what it
+/// remembered before, `old`, with whether the grid kept its place in the
+/// table, its record and the volume, and the grids the frame may still take
+/// out or write back with the boxes it patches.
+///
+/// A grid the volume holds keeps its cells while it stays within them, and
+/// is otherwise taken out, its cells patched; with no room left it keeps
+/// them, marked stale, for a later frame. A grid kept out counts the frames
+/// it stays in one place and is written back after [`SETTLE_FRAMES`] of
+/// them. A grid that appears starts out of the volume, as a fragment that
+/// has just broken off does well to.
+fn small_entry(
+    entry: Entry,
+    old: Option<(Entry, bool)>,
+    (record, volume): (&GridRecord, &Placement),
+    (budget, dirty): (&mut u32, &mut Vec<CellBox>),
+) -> Entry {
+    let fresh = cast_cell_box(record, volume);
+    let out = Entry {
+        held: false,
+        resting: fresh,
+        ..entry
+    };
+    let Some((old, kept_place)) = old else {
+        return out;
+    };
+    let moved = entry.transform_version != old.transform_version;
+    if old.held {
+        let keeps = kept_place
+            && !old.stale
+            && entry.version == old.version
+            && record.casts() != old.cells.is_empty()
+            && (!moved || stays_within(&fresh, &old.cells));
+        if keeps {
+            return Entry {
+                cells: old.cells,
+                ..entry
+            };
+        }
+        if old.cells.is_empty() {
+            return out;
+        }
+        if *budget == 0 {
+            return Entry {
+                cells: old.cells,
+                stale: true,
+                ..entry
+            };
+        }
+        *budget -= 1;
+        dirty.push(old.cells);
+        return out;
+    }
+    let stays = !fresh.is_empty()
+        && entry.version == old.version
+        && (!moved || stays_within(&fresh, &old.resting));
+    if !stays {
+        return out;
+    }
+    let still = old.still.saturating_add(1);
+    if still < SETTLE_FRAMES || *budget == 0 {
+        return Entry {
+            resting: old.resting,
+            still,
+            ..out
+        };
+    }
+    *budget -= 1;
+    dirty.push(fresh);
+    Entry {
+        cells: fresh,
+        ..entry
     }
 }
 
@@ -478,7 +811,7 @@ mod tests {
         }
     }
 
-    /// The key and record of grid `index`, eight voxels a side, at `x` metres.
+    /// The key and record of grid `index`, forty voxels a side, at `x` metres.
     fn grid(index: u32, x: f32) -> (GridKey<'static>, GridRecord) {
         (
             GridKey {
@@ -494,7 +827,7 @@ mod tests {
             GridRecord {
                 origin: [x, 2.0, 2.0],
                 voxel_word_offset: 0,
-                dims: [8; 3],
+                dims: [40; 3],
                 palette_offset: 0,
                 basis_x: [1.0, 0.0, 0.0],
                 inverse_x: 1.0,
@@ -571,5 +904,72 @@ mod tests {
         records[1].dissolve = 0;
         let back = tracker.update(&volume(), &keys, &records);
         assert_eq!(patched(&back), vec![0, 1]);
+    }
+
+    /// The key and record of a grid of eight voxels a side at `x` metres,
+    /// with a pose version.
+    fn small_grid(index: u32, x: f32, transform_version: u64) -> (GridKey<'static>, GridRecord) {
+        let (mut key, mut record) = grid(index, x);
+        key.transform_version = transform_version;
+        record.dims = [8; 3];
+        (key, record)
+    }
+
+    /// Updates a tracker with a large grid and a small one at `x` metres.
+    fn update_small(tracker: &mut Tracker, x: f32, transform_version: u64) -> Update {
+        let (keys, records): (Vec<GridKey>, Vec<GridRecord>) =
+            [grid(0, 2.0), small_grid(1, x, transform_version)]
+                .into_iter()
+                .unzip();
+        tracker.update(&volume(), &keys, &records)
+    }
+
+    #[test]
+    fn a_small_grid_leaves_the_volume_while_it_moves_and_returns_at_rest() {
+        let mut tracker = Tracker::default();
+        assert_eq!(update_small(&mut tracker, 12.0, 1), Update::Rebuild);
+        assert!(tracker.holds(1));
+        assert_eq!(update_small(&mut tracker, 12.04, 2), Update::Idle);
+        assert!(tracker.holds(1));
+        let left = update_small(&mut tracker, 13.0, 3);
+        assert_eq!(patched(&left), Vec::<u32>::new());
+        assert!(!tracker.holds(1));
+        assert_eq!(update_small(&mut tracker, 14.0, 4), Update::Idle);
+        for _ in 1..SETTLE_FRAMES {
+            assert_eq!(update_small(&mut tracker, 14.0, 4), Update::Idle);
+            assert!(!tracker.holds(1));
+        }
+        let back = update_small(&mut tracker, 14.0, 4);
+        assert_eq!(patched(&back), vec![1]);
+        assert!(tracker.holds(1));
+        assert_eq!(update_small(&mut tracker, 14.0, 4), Update::Idle);
+    }
+
+    #[test]
+    fn small_grids_leave_the_volume_a_budget_at_a_time() {
+        let count = SMALL_BUDGET + 10;
+        let layout = |shift: f32, version: u64| -> (Vec<GridKey>, Vec<GridRecord>) {
+            (0..count)
+                .map(|index| {
+                    let (key, mut record) = small_grid(index, 1.0 + shift, version);
+                    record.origin[2] = 0.2 * index as f32;
+                    (key, record)
+                })
+                .unzip()
+        };
+        let mut tracker = Tracker::default();
+        let (keys, records) = layout(0.0, 1);
+        assert_eq!(tracker.update(&volume(), &keys, &records), Update::Rebuild);
+        let (keys, records) = layout(5.0, 2);
+        assert!(matches!(
+            tracker.update(&volume(), &keys, &records),
+            Update::Patch { .. }
+        ));
+        let held = (0..count as usize)
+            .filter(|&place| tracker.holds(place))
+            .count();
+        assert_eq!(held, 10);
+        tracker.update(&volume(), &keys, &records);
+        assert!((0..count as usize).all(|place| !tracker.holds(place)));
     }
 }

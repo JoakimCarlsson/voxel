@@ -53,7 +53,7 @@ The crates, grouped by layer:
 | --- | --- |
 | `voxel_math` | Vectors, bases, quaternions, transforms, matrices, boxes and projections |
 | `voxel_slot` | Generational handles and the slot map that issues them |
-| `voxel_tasks` | The spinning worker pool the physics step runs on |
+| `voxel_tasks` | The spinning worker pool the physics step and the gas solver of the particles run on, each on one of its own |
 | `voxel_image` | Pixel images and the PNG encoder |
 | `voxel_vox` | The MagicaVoxel `.vox` parser |
 | `voxel_input` | Action maps and the keyboard and mouse state they read |
@@ -332,9 +332,17 @@ root.
 
 ## The single-frame-in-flight invariant
 
-The world renderer waits for the GPU work of the previous frame before it
-records the next. The exposure meter reading, the GPU profile and the capture
-readback all rely on that. Any move to multiple frames in flight must revisit
-them.
+The renderer waits for the GPU work of the previous frame before it submits
+what the next takes from it. It uploads the next frame and records its passes
+first, while the GPU is still busy, so that work costs the frame no time of
+its own; only what the frame takes from the one before, the exposure its
+meter read, is written after the wait (`WorldRenderer::record_frame`,
+`wait_for_frame` and `submit_frame`). The passes that read no exposure, from
+the world volume to the water, are submitted before the wait, behind the
+frame before, so the GPU has work while the exposure is read back; the wait
+is for the submission of the previous frame's passes, not for an idle device.
+The exposure meter reading, the GPU profile and the capture readback all rely
+on one frame being in flight. Any move to multiple frames in flight must
+revisit them.
 
 See [Rendering](rendering.md) for what those passes actually do.

@@ -29,6 +29,7 @@ the next step, and the step refreshes the velocities of kinematic bodies.
 | `box_shape(&self, shape::Index) -> Result<&Cuboid, body::Error>` | `ShapeIndexOutOfRange` for a bad index. |
 | `boxes(&self) -> &[Cuboid]` | |
 | `patch_voxels(&mut self, shape::Index, changed: &[([u32; 3], [u32; 3])], patch: impl FnOnce(&mut VoxelCollision)) -> Result<(), body::Error>` | Changes cells of a voxel shape in place. `ShapeIndexOutOfRange` when there is no voxel shape at the index. |
+| `replace_voxels(&mut self, shape::Index, voxels: Arc<VoxelCollision>, changed: &[([u32; 3], [u32; 3])]) -> Result<Arc<VoxelCollision>, body::Error>` | Replaces the collision data of a voxel shape, keeping the shape. `ShapeIndexOutOfRange` when there is no voxel shape at the index. |
 
 ## Pose
 
@@ -53,6 +54,11 @@ broadphase proxy and its contacts stay. At the next step only the contacts of
 rigid shapes whose bounds reach a changed box have their manifolds rebuilt,
 and only those bodies are woken, so rubble asleep at one end of a building
 stays asleep while the other end is shot at.
+
+`replace_voxels` does the same with collision data that was made elsewhere,
+as on another thread while the world was stepped with the old: it must have
+the extent of the data it replaces and differ from it only inside the boxes
+of `changed`. It returns the data the shape had.
 
 ## Kinematic motion
 

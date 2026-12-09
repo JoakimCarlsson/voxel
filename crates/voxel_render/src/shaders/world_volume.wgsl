@@ -1,22 +1,86 @@
-// Builds the world volume: the grid id of every cell and four occupancy
-// levels over them. An id carries WORLD_CELL_EXACT where the cell is exactly
-// one opaque voxel of its grid, so a ray may stop at the cell without walking
-// the grid. Needs frame.wgsl.
+// Builds the world volume: the grid id of every cell and the occupancy
+// levels over them. An id carries WORLD_CELL_OPAQUE where the voxel at the
+// cell's centre lets no light through, and WORLD_CELL_EXACT where the cell is
+// exactly one such voxel of its grid, so a ray may stop at the cell without
+// walking the grid. Needs frame.wgsl.
+//
+// A dispatch works through a run of the pass list: the boxes it gathers or
+// downsamples, BOX_WORDS words each, or the grids it splats, a word each.
 
+// What one dispatch reads: the word of the pass list its run starts at, how
+// many boxes or grids the run holds, the workgroups across a dispatch over
+// boxes, and the level to downsample into or the workgroups that splat one
+// grid.
 struct VolumePass {
-    min: vec3<i32>,
-    value: u32,
-    size: vec3<u32>,
+    first: u32,
     count: u32,
+    width: u32,
+    value: u32,
 }
 
 @group(0) @binding(8) var<storage, read_write> world_cells: array<atomic<u32>>;
 @group(1) @binding(0) var<uniform> pass_params: VolumePass;
-@group(1) @binding(1) var<storage, read> candidates: array<u32>;
+@group(1) @binding(1) var<storage, read> pass_list: array<u32>;
 
 const BUILD_GROUP_SIZE: u32 = 256u;
-const SPLAT_SLICES: u32 = 64u;
 const UNIFORM_LEVELS: u32 = 4u;
+
+// The words of a box in the pass list: its first cell, a value, its size, a
+// count, its workgroups along each axis and the workgroups of the boxes
+// before it in its dispatch.
+const BOX_WORDS: u32 = 12u;
+const BOX_GROUPS_BEFORE: u32 = 11u;
+
+// The cell a thread of a dispatch over boxes works on, with the value and
+// the count of its box; not `valid` for a thread past the cells of its box.
+struct BoxCell {
+    valid: bool,
+    cell: vec3<i32>,
+    value: u32,
+    count: u32,
+}
+
+// Finds the box of the run that workgroup `group_id` of a dispatch `width`
+// workgroups across belongs to, by the workgroups before each box, and the
+// cell of it that the thread `local` of the workgroup takes: a box is cut
+// into workgroups of 4x4x4 cells, counted along X, then Y, then Z.
+fn box_cell(group_id: vec3<u32>, local: vec3<u32>) -> BoxCell {
+    var found = BoxCell(false, vec3<i32>(0), 0u, 0u);
+    let group = group_id.x + group_id.y * pass_params.width;
+    var low = 0u;
+    var high = pass_params.count;
+    for (var round = 0u; round < 32u && high - low > 1u; round++) {
+        let middle = (low + high) / 2u;
+        if (pass_list[pass_params.first + middle * BOX_WORDS + BOX_GROUPS_BEFORE] <= group) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let at = pass_params.first + low * BOX_WORDS;
+    let groups = vec3<u32>(pass_list[at + 8u], pass_list[at + 9u], pass_list[at + 10u]);
+    let within = group - pass_list[at + BOX_GROUPS_BEFORE];
+    if (pass_params.count == 0u || within >= groups.x * groups.y * groups.z) {
+        return found;
+    }
+    let block = vec3<u32>(within % groups.x, (within / groups.x) % groups.y, within / (groups.x * groups.y));
+    let thread = block * 4u + local;
+    let size = vec3<u32>(pass_list[at + 4u], pass_list[at + 5u], pass_list[at + 6u]);
+    if (any(thread >= size)) {
+        return found;
+    }
+    let low_cell = vec3<i32>(
+        bitcast<i32>(pass_list[at]),
+        bitcast<i32>(pass_list[at + 1u]),
+        bitcast<i32>(pass_list[at + 2u]),
+    );
+    found.valid = true;
+    found.cell = low_cell + vec3<i32>(thread);
+    found.value = pass_list[at + 3u];
+    found.count = pass_list[at + 7u];
+    return found;
+}
+
 
 fn level_extent(level: u32) -> vec3<u32> {
     let step = 2u << level;
@@ -75,17 +139,19 @@ fn grid_exact(rec: GridRecord) -> bool {
 }
 
 // What a cell holds for a voxel of `material` in grid `g`: the id, flagged
-// exact when `exact` holds for the grid and the voxel lets no light through.
+// opaque when the voxel lets no light through, and exact when `exact` holds
+// for the grid as well.
 fn cell_value(g: u32, rec: GridRecord, material: u32, exact: bool) -> u32 {
     let opaque = palette_surface(rec.palette_offset, material).b <= 0.0;
-    return (g + 1u) | select(0u, WORLD_CELL_EXACT, exact && opaque);
+    return (g + 1u) | select(0u, WORLD_CELL_EXACT, exact && opaque) | select(0u, WORLD_CELL_OPAQUE, opaque);
 }
 
 // Writes the id of grid `g` into every cell one of its voxels covers. Each
-// grid is splatted by SPLAT_SLICES workgroups, so that a large grid is
-// written by thousands of threads and not by the 256 of one group; `first` is
-// the first voxel of this thread, and it takes every voxel a stride on.
-fn splat_grid(g: u32, first: u32) {
+// grid is splatted by `slices` workgroups, so that a large grid is written by
+// thousands of threads and a fragment of a few voxels by the 256 of one
+// group; `first` is the first voxel of this thread, and it takes every voxel
+// a stride on.
+fn splat_grid(g: u32, first: u32, slices: u32) {
     let rec = grids[g];
     if (!grid_casts(rec.dissolve)) {
         return;
@@ -95,7 +161,8 @@ fn splat_grid(g: u32, first: u32) {
     let half_voxel = 0.5 * frame.voxel_size;
     let extent = half_voxel * (abs(rec.basis_x) + abs(rec.basis_y) + abs(rec.basis_z));
     let exact = grid_exact(rec);
-    for (var index = first; index < total; index += BUILD_GROUP_SIZE * SPLAT_SLICES) {
+    let stride = BUILD_GROUP_SIZE * max(slices, 1u);
+    for (var index = first; index < total; index += stride) {
         let material = grid_material(rec, index);
         if (material == 0u) {
             continue;
@@ -125,35 +192,32 @@ fn splat_grid(g: u32, first: u32) {
     }
 }
 
-@compute @workgroup_size(256, 1, 1)
-fn build(@builtin(workgroup_id) group_id: vec3<u32>, @builtin(local_invocation_index) local: u32) {
-    if (group_id.x >= frame.grid_count) {
-        return;
-    }
-    splat_grid(group_id.x, local + BUILD_GROUP_SIZE * group_id.y);
-}
-
-// Splats the candidate grids of a region that was cleared. A grid also
-// writes its cells outside the region, which already hold its id or a higher
-// one, so nothing there changes.
+// Splats the grids of the run: on a rebuild every grid, and otherwise the
+// candidate grids of the regions that were cleared. A grid also writes its
+// cells outside those regions, which already hold its id or a higher one, so
+// nothing there changes.
 @compute @workgroup_size(256, 1, 1)
 fn splat(@builtin(workgroup_id) group_id: vec3<u32>, @builtin(local_invocation_index) local: u32) {
     if (group_id.x >= pass_params.count) {
         return;
     }
-    splat_grid(candidates[pass_params.value + group_id.x], local + BUILD_GROUP_SIZE * group_id.y);
+    splat_grid(pass_list[pass_params.first + group_id.x], local + BUILD_GROUP_SIZE * group_id.y, pass_params.value);
 }
 
+// Gives every cell of the boxes of the run the highest id among the
+// candidate grids of its box that hold a voxel there, or none: a box of no
+// candidates is cleared.
 @compute @workgroup_size(4, 4, 4)
-fn gather(@builtin(global_invocation_id) thread_id: vec3<u32>) {
-    if (any(thread_id >= pass_params.size)) {
+fn gather(@builtin(workgroup_id) group_id: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
+    let work = box_cell(group_id, local);
+    if (!work.valid) {
         return;
     }
-    let cell = pass_params.min + vec3<i32>(thread_id);
+    let cell = work.cell;
     let centre = frame.world_origin + (vec3<f32>(cell) + 0.5) * frame.voxel_size;
     var owner = 0u;
-    for (var i = 0u; i < pass_params.count; i++) {
-        let g = candidates[pass_params.value + i];
+    for (var i = 0u; i < work.count; i++) {
+        let g = pass_list[work.value + i];
         let rec = grids[g];
         let voxel = vec3<i32>(floor(world_to_grid(rec, centre - rec.origin) / frame.voxel_size));
         if (!grid_casts(rec.dissolve) || any(voxel < vec3<i32>(0)) || any(voxel >= vec3<i32>(rec.dims))) {
@@ -180,28 +244,30 @@ fn source_value(level: u32, source: vec3<i32>) -> u32 {
     return atomicLoad(&world_cells[occupancy_index(level - 1u, source)]);
 }
 
-// Reduces 2x2x2 cells of a level into one of the next. A cell of level zero
-// holds a bit per id cell under it that is occupied, bit `x + 2 y + 4 z`, and
-// eight bits up the same for the ones flagged WORLD_CELL_EXACT, so a ray
-// reads the ids only where it needs the grid; the other levels hold one
-// where anything lies under them.
+// Reduces 2x2x2 cells of a level into one of the next, over the boxes of the
+// run. A cell of level zero holds a bit per id cell under it that is
+// occupied, bit `x + 2 y + 4 z`, eight bits up the same for the ones flagged
+// WORLD_CELL_EXACT and sixteen up for the ones flagged WORLD_CELL_OPAQUE, so
+// a ray reads the ids only where it needs the grid; a cell of the other
+// levels holds a bit per cell under it that holds anything, so a ray reads a
+// cell only when something lies under it.
 @compute @workgroup_size(4, 4, 4)
-fn downsample(@builtin(global_invocation_id) thread_id: vec3<u32>) {
+fn downsample(@builtin(workgroup_id) group_id: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
     let level = pass_params.value;
-    let target_cell = pass_params.min + vec3<i32>(thread_id);
-    if (any(thread_id >= pass_params.size) || any(target_cell >= vec3<i32>(level_extent(level)))) {
+    let work = box_cell(group_id, local);
+    let target_cell = work.cell;
+    if (!work.valid || any(target_cell >= vec3<i32>(level_extent(level)))) {
         return;
     }
-    var any_set = 0u;
     var mask = 0u;
     for (var z = 0; z < 2; z++) {
         for (var y = 0; y < 2; y++) {
             for (var x = 0; x < 2; x++) {
                 let value = source_value(level, target_cell * 2 + vec3<i32>(x, y, z));
                 let bit = u32(x + 2 * y + 4 * z);
-                any_set |= value;
                 mask |= select(0u, 1u << bit, value != 0u);
                 mask |= select(0u, 0x100u << bit, (value & WORLD_CELL_EXACT) != 0u);
+                mask |= select(0u, 0x10000u << bit, (value & WORLD_CELL_OPAQUE) != 0u);
             }
         }
     }
@@ -209,5 +275,5 @@ fn downsample(@builtin(global_invocation_id) thread_id: vec3<u32>) {
         atomicStore(&world_cells[occupancy_index(level, target_cell)], mask);
         return;
     }
-    atomicStore(&world_cells[occupancy_index(level, target_cell)], select(0u, 1u, any_set != 0u));
+    atomicStore(&world_cells[occupancy_index(level, target_cell)], mask & 0xFFu);
 }

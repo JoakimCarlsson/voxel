@@ -849,22 +849,26 @@ impl Stage {
     }
 
     /// Steps the particles by a duration. Particles collide with the voxel
-    /// grids of active entities and are blown by the weather's wind.
+    /// grids of active entities, except the crumbs of destruction, and are
+    /// blown by the weather's wind.
     pub fn advance_particles(&mut self, delta_seconds: f32) {
         self.sync_transforms();
+        let (movers, crumbs) = self.particle_movers();
         let active: Vec<Handle> = self
             .grids
             .handles()
             .iter()
             .copied()
             .filter(|handle| {
+                if crumbs.get(handle.index as usize).copied().unwrap_or(false) {
+                    return false;
+                }
                 let owner = self.components.owner(ComponentKind::VoxelGrid, *handle);
                 !owner.is_valid()
                     || !self.world.contains(owner)
                     || self.is_active_in_hierarchy(owner)
             })
             .collect();
-        let movers = self.particle_movers();
         let mut collider = GridCollider::default();
         for handle in &active {
             if let Some(entry) = self.grids.get(*handle) {
