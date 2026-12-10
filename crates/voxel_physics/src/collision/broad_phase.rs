@@ -314,7 +314,7 @@ impl BroadPhase {
     }
 
     /// Queues a proxy as moved unless it already is.
-    fn buffer_move(&mut self, id: ProxyId) {
+    pub(crate) fn buffer_move(&mut self, id: ProxyId) {
         let proxy = &mut self.proxies[id as usize];
         if proxy.moved {
             return;

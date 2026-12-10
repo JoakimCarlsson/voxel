@@ -59,6 +59,12 @@ pub(crate) enum StageKind {
     SolveRelax,
     /// Bounce of the points that approached fast.
     Restitution,
+    /// Impulses of the joints carried over from the previous substep.
+    JointWarmStart,
+    /// Joints solved with the bias that removes their error.
+    JointSolveBiased,
+    /// Joints solved without bias.
+    JointSolveRelax,
 }
 
 /// A run of blocks of one kind over a range of bodies or constraints,
@@ -100,6 +106,8 @@ pub(crate) struct StageLayout<'a> {
     pub bodies: usize,
     /// The scalar constraints of the overflow colour.
     pub overflow: Range<usize>,
+    /// Number of joints.
+    pub joints: usize,
     /// First item of each colour below the overflow colour, and the item count
     /// at the end: bundle indices, or constraint indices with the scalar width.
     pub item_start: &'a [usize; graph::OVERFLOW_COLOR as usize + 1],
@@ -145,7 +153,20 @@ fn add_constraint_stages(stages: &mut Vec<Stage>, kind: StageKind, layout: &Stag
     }
 }
 
-/// Builds the ordered stage list of every substep plus restitution.
+/// Appends the stage of the joints for a kind: all of them as one block, so
+/// that one thread solves them in order.
+fn add_joint_stage(stages: &mut Vec<Stage>, kind: StageKind, layout: &StageLayout) {
+    add_stage(
+        stages,
+        kind,
+        LaneWidth::Scalar,
+        0..layout.joints,
+        layout.joints.max(1),
+    );
+}
+
+/// Builds the ordered stage list of every substep plus restitution. The
+/// joints go before the contacts in each kind of constraint stage.
 pub(crate) fn plan_stages(stages: &mut Vec<Stage>, layout: &StageLayout) {
     stages.clear();
     for _ in 0..layout.substeps {
@@ -156,7 +177,9 @@ pub(crate) fn plan_stages(stages: &mut Vec<Stage>, layout: &StageLayout) {
             0..layout.bodies,
             BODIES_PER_BLOCK,
         );
+        add_joint_stage(stages, StageKind::JointWarmStart, layout);
         add_constraint_stages(stages, StageKind::WarmStart, layout);
+        add_joint_stage(stages, StageKind::JointSolveBiased, layout);
         add_constraint_stages(stages, StageKind::SolveBiased, layout);
         add_stage(
             stages,
@@ -165,6 +188,7 @@ pub(crate) fn plan_stages(stages: &mut Vec<Stage>, layout: &StageLayout) {
             0..layout.bodies,
             BODIES_PER_BLOCK,
         );
+        add_joint_stage(stages, StageKind::JointSolveRelax, layout);
         add_constraint_stages(stages, StageKind::SolveRelax, layout);
     }
     add_constraint_stages(stages, StageKind::Restitution, layout);
@@ -211,7 +235,11 @@ pub(crate) fn run_constraint_kind<F: Lane, const N: usize>(
                 restitution_constraint(c, states, context);
             }
         }
-        StageKind::IntegrateVelocities | StageKind::IntegratePositions => {}
+        StageKind::IntegrateVelocities
+        | StageKind::IntegratePositions
+        | StageKind::JointWarmStart
+        | StageKind::JointSolveBiased
+        | StageKind::JointSolveRelax => {}
     }
 }
 
@@ -228,6 +256,8 @@ pub(crate) struct StageBlocks<'a> {
     wide4: shared::Slice<'a, Bundle4>,
     /// Bundles of eight contacts, colour by colour.
     wide8: shared::Slice<'a, Bundle8>,
+    /// Joints in the order they are solved in.
+    joints: shared::Slice<'a, crate::joint::Sim>,
     /// Step parameters.
     context: &'a solver::Context,
 }
@@ -238,6 +268,7 @@ impl<'a> StageBlocks<'a> {
         states: BodyStates<'a>,
         props: &'a mut [BodyProps],
         constraints: ConstraintArrays<'a>,
+        joints: &'a mut [crate::joint::Sim],
         context: &'a solver::Context,
     ) -> Self {
         Self {
@@ -246,6 +277,7 @@ impl<'a> StageBlocks<'a> {
             scalars: shared::Slice::new(constraints.scalars),
             wide4: shared::Slice::new(constraints.wide4),
             wide8: shared::Slice::new(constraints.wide8),
+            joints: shared::Slice::new(joints),
             context,
         }
     }
@@ -276,16 +308,35 @@ impl<'a> StageBlocks<'a> {
         }
     }
 
+    /// Runs a joint stage kind over a range of the joints, in order.
+    ///
+    /// # Safety
+    ///
+    /// No other thread may use a joint of the range or a body of one while
+    /// this runs, which holds because a joint stage is one block.
+    unsafe fn run_joints(&self, kind: StageKind, range: Range<usize>) {
+        let joints = unsafe { self.joints.range_mut(range) };
+        let h = self.context.h;
+        for joint in joints {
+            match kind {
+                StageKind::JointWarmStart => crate::joint::warm_start(joint, &self.states),
+                StageKind::JointSolveBiased => crate::joint::solve(joint, &self.states, h, true),
+                _ => crate::joint::solve(joint, &self.states, h, false),
+            }
+        }
+    }
+
     /// Runs one block of a stage.
     ///
     /// # Safety
     ///
     /// Blocks of one stage may run at the same time on different threads, each
     /// block at most once. No block of another stage may run at the same time.
-    /// The constraints of a colour share no writable body, and the body
-    /// stages split the bodies into disjoint ranges, which is what makes the
-    /// blocks of a stage independent. A stage of eight lane bundles requires a
-    /// CPU with AVX2, which the width selection checks.
+    /// The constraints of a colour share no writable body, the body stages
+    /// split the bodies into disjoint ranges and a joint stage is one block,
+    /// which is what makes the blocks of a stage independent. A stage of
+    /// eight lane bundles requires a CPU with AVX2, which the width selection
+    /// checks.
     unsafe fn run_block(&self, stage: &Stage, block: u32) {
         let begin = stage.begin + block as usize * stage.grain;
         let end = stage.end.min(begin + stage.grain);
@@ -306,6 +357,11 @@ impl<'a> StageBlocks<'a> {
             | StageKind::SolveRelax
             | StageKind::Restitution => unsafe {
                 self.run_constraints(stage.kind, stage.width, begin..end);
+            },
+            StageKind::JointWarmStart
+            | StageKind::JointSolveBiased
+            | StageKind::JointSolveRelax => unsafe {
+                self.run_joints(stage.kind, begin..end);
             },
         }
     }

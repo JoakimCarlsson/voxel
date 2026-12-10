@@ -36,9 +36,10 @@ impl world::World {
         handle
     }
 
-    /// Removes a rigid body together with its proxies and contacts.
+    /// Removes a rigid body together with its proxies, contacts and joints.
     pub(crate) fn destroy_body(&mut self, handle: RigidHandle) {
         let slot = handle.index as usize;
+        self.remove_rigid_joints(handle);
         self.deactivate_body(handle.index);
         if let Some(entry) = self.rigid_proxies.get_mut(slot) {
             destroy_proxies(&mut self.broad_phase, entry);
@@ -48,7 +49,8 @@ impl world::World {
         self.bodies[slot] = BodyRecord::default();
     }
 
-    /// Adds a body to the awake set in a fresh island.
+    /// Adds a body to the awake set in a fresh island, which is merged
+    /// with those of the rigid bodies it is joined to.
     pub(crate) fn activate_body(&mut self, slot: u32) {
         let record = &mut self.bodies[slot as usize];
         record.set = AWAKE_SET;
@@ -59,6 +61,7 @@ impl world::World {
         record.island = island_id;
         record.island_local = 0;
         self.islands[island_id as usize].bodies.push(slot);
+        self.join_island_of_joints(slot);
     }
 
     /// Removes a body from simulation, waking its set and dropping its
@@ -243,7 +246,8 @@ impl world::World {
     }
 
     /// Splits an island into its connected components with a union-find over
-    /// its touching contacts. The island stays as it is when it is connected.
+    /// its touching contacts and the joints of its bodies. The island stays
+    /// as it is when it is connected.
     pub(crate) fn split_island(&mut self, base_id: u32) {
         let base_bodies = mem::take(&mut self.islands[base_id as usize].bodies);
         let base_contacts = mem::take(&mut self.islands[base_id as usize].contacts);
@@ -256,6 +260,17 @@ impl world::World {
             let a = self.bodies[link.body_a as usize].island_local;
             let b = self.bodies[link.body_b as usize].island_local;
             forest.join(a, b);
+        }
+        for (index, &slot) in base_bodies.iter().enumerate() {
+            for &joint in &self.bodies[slot as usize].joints {
+                let other = self
+                    .joined_rigid(joint, slot)
+                    .map(|other| &self.bodies[other as usize])
+                    .filter(|other| other.island == base_id);
+                if let Some(other) = other {
+                    forest.join(index as u32, other.island_local);
+                }
+            }
         }
 
         let mut components = 0;

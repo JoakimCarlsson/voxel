@@ -794,16 +794,19 @@ impl world::World {
 
 impl world::World {
     /// Finds the pairs of the moved proxies in a block that have no contact
-    /// yet.
+    /// yet and whose bodies no joint keeps from colliding.
     fn find_new_pairs(&self, range: Range<usize>) -> Vec<ProxyPair> {
         let mut found = Vec::new();
         self.broad_phase
             .query_moved(range.start, range.end, |a, b| {
+                let (shape_a, shape_b) = (*self.broad_phase.shape(a), *self.broad_phase.shape(b));
                 let key = pair_key(shape::Pair {
-                    a: *self.broad_phase.shape(a),
-                    b: *self.broad_phase.shape(b),
+                    a: shape_a,
+                    b: shape_b,
                 });
-                if !self.contacts.contact_index.contains_key(&key) {
+                if !self.contacts.contact_index.contains_key(&key)
+                    && !self.joined_apart(&shape_a, &shape_b)
+                {
                     found.push(ProxyPair { a, b, key });
                 }
             });

@@ -45,6 +45,12 @@ A game that works through a `Scene` creates bodies with
 entity, and reads them back with `Scene::rigid_body` and `static_body`. Those
 take the scene's `Handle`, not the typed ones.
 
+## Joints
+
+[Joints](joint.md) are owned by the world too: `create_joint`,
+`destroy_joint`, `has_joint`, `joint`, `joints`, `set_joint_kind`,
+`joint_angle` and `joint_reaction`. A joint dies with either of its bodies.
+
 ## Queries
 
 | Method | Notes |

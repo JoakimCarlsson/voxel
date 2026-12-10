@@ -1,14 +1,15 @@
 # Physics
 
-The physics layer simulates rigid bodies made of boxes and of voxel grids. It
-is the foundation for voxel destruction: a broken-off piece of a voxel grid
-becomes a rigid body whose collider is its grid. Joints do not exist yet.
+The physics layer simulates rigid bodies made of boxes and of voxel grids, and
+the joints between them. It is the foundation for voxel destruction: a
+broken-off piece of a voxel grid becomes a rigid body whose collider is its
+grid.
 
 Everything a game touches is in the public API:
 [Rigid body](api/physics/rigid-body.md), [Static body](api/physics/static-body.md),
-[Box shape](api/physics/box-shape.md), [Physics material](api/physics/physics-material.md)
-and [Physics world](api/physics/physics-world.md). This page describes what
-happens inside a step.
+[Box shape](api/physics/box-shape.md), [Physics material](api/physics/physics-material.md),
+[Joint](api/physics/joint.md) and [Physics world](api/physics/physics-world.md).
+This page describes what happens inside a step.
 
 ## Implementation
 
@@ -455,6 +456,30 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   pushed back. Their proxies are moved rather than rebuilt, so contacts and
   accumulated impulses survive, and rigid bodies touching a moving kinematic
   body are woken before narrowphase.
+- **Joints** are the revolute and the weld joint of box3d: a hinge keeps a
+  point of two bodies together with one three by three solve and their axes
+  together with a two by two solve of the parts of the relative rotation
+  across the axis, and solves its spring, motor and limits about the axis
+  one after the other; a weld solves the relative rotation with the inverse
+  of the summed inverse inertias, then the point. A joint is prepared once
+  a step from the poses of its bodies, with frames kept relative to the
+  body origin so that a voxel body whose centre of mass moved under damage
+  keeps its hinge where it was. It is a soft constraint of 60 Hz and a
+  damping ratio of 2, lowered to a quarter of the substep rate. In every
+  substep the joints are warm started, solved with bias and, after the
+  positions are integrated, solved again without it, each time before the
+  contacts of the same stage. They run as one block in the order of their
+  slots, so one thread solves them whatever the thread count, and a solve
+  with joints does not take the path of independent small islands. An
+  island holds no list of its joints: two rigid bodies that share a joint
+  are merged into one island when the joint is made or either body is
+  activated, the split of an island joins its bodies over their joints as
+  well as over its contacts, and removing a joint counts like a removed
+  contact, so both bodies sleep and wake together. A joint that does not
+  let its bodies collide drops the contacts between them when it is made,
+  and the pair search skips the pair while it lives; when the joint goes
+  the proxies of both bodies are queued as moved so the pair is found
+  again. A joint dies with either body.
 
 Contacts against static bodies are solved after contacts between two rigid
 bodies, so the ground gets the last word.

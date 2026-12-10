@@ -312,7 +312,7 @@ impl<'a> Host<'a> {
             }
             Op::SnapshotUiDraw => self.counts.interface_draw = InterfaceHost::draw_stats(scene),
             Op::RecordCounters => record_scene_counters(scene, &self.counts),
-            Op::SubmitInterface => InterfaceHost::submit(
+            Op::SubmitInterface => self.interface.submit(
                 scene,
                 self.render.renderer_mut(),
                 (

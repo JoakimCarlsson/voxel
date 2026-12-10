@@ -132,6 +132,13 @@ pub struct World {
     pub(crate) rigid_bodies: SlotMap<Rigid, RigidTag>,
     /// Static and kinematic bodies.
     pub(crate) static_bodies: SlotMap<Static, StaticTag>,
+    /// Joints.
+    pub(crate) joints: SlotMap<crate::joint::Record, crate::joint::Tag>,
+    /// The joints of each static body slot.
+    pub(crate) static_joints: Vec<Vec<crate::joint::Handle>>,
+    /// The joints the last step solved, as the solver saw them, in the
+    /// order of their slots.
+    pub(crate) joint_sims: Vec<crate::joint::Sim>,
     /// Active settings after clamping.
     pub(crate) settings: Settings,
     /// Counters of the last step.
@@ -258,6 +265,9 @@ impl World {
         Self {
             rigid_bodies: SlotMap::new(),
             static_bodies: SlotMap::new(),
+            joints: SlotMap::new(),
+            static_joints: Vec::new(),
+            joint_sims: Vec::new(),
             settings: Settings::default(),
             stats: world::Stats::default(),
             timings: world::Timings::default(),
@@ -345,7 +355,7 @@ impl World {
         self.rigid_bodies.contains(handle)
     }
 
-    /// Removes a rigid body together with its proxies and contacts.
+    /// Removes a rigid body together with its proxies, contacts and joints.
     ///
     /// # Errors
     ///
@@ -458,12 +468,17 @@ impl World {
         self.static_bodies.contains(handle)
     }
 
-    /// Removes a static body together with its proxies and contacts.
+    /// Removes a static body together with its proxies, contacts and
+    /// joints.
     ///
     /// # Errors
     ///
     /// Returns [`StaleHandle`] when the handle is not live.
     pub fn destroy_static_body(&mut self, handle: StaticHandle) -> Result<(), StaleHandle> {
+        if !self.static_bodies.contains(handle) {
+            return Err(StaleHandle);
+        }
+        self.remove_static_joints(handle);
         self.static_bodies.erase(handle)?;
         self.remove_static_contacts(handle);
         if let Some(entry) = self.static_proxies.get_mut(handle.index as usize) {

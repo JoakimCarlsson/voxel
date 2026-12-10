@@ -31,6 +31,7 @@
 pub mod body;
 pub mod collision;
 pub mod contact;
+pub mod joint;
 pub mod lane;
 pub mod material;
 mod parallel;

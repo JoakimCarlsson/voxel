@@ -94,6 +94,14 @@ tree is measured through the font and `StageUi::draw` records vertices, indices
 and commands; `draw_list()` returns the recording, one run per clip rectangle
 and texture.
 
+`StageUi::create_image(width, height, pixels)` makes an image from RGBA bytes,
+row by row from the top, and returns the number a texture rectangle or the icon
+of a button names it by; zero, which names no image, when an extent is zero or
+the bytes are not four for every pixel. The engine hands the image to the
+renderer with the next frame through `take_images()`, which gives up the
+`UiImage`s made since the last call. Colours are sampled as they are, with no
+conversion, as the colours of the theme are.
+
 Focus moves through `set_focus(interface, Option<Node>)`, `grab_focus`,
 `release_focus`, `focus_next`, `focus_previous` and `focus_direction`. Tab and
 shift+Tab walk the tree in order; arrow keys take the nearest control in that

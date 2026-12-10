@@ -24,6 +24,27 @@ pub struct StageUi {
     nodes: HashMap<voxel_slot::Handle, Node>,
     /// The entities with controls in the order the controls were made.
     order: Vec<voxel_slot::Handle>,
+    /// The images made that the renderer has not taken yet.
+    new_images: Vec<UiImage>,
+    /// How many images were made.
+    next_image: u64,
+}
+
+/// What the names of images made with [`StageUi::create_image`] start
+/// above, so that none is taken for a texture the renderer numbered.
+const IMAGE_BASE: u64 = 1 << 40;
+
+/// An image a game made for its interface, on its way to the renderer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiImage {
+    /// What controls name it by.
+    pub id: u64,
+    /// Its width in pixels.
+    pub width: u32,
+    /// Its height in pixels.
+    pub height: u32,
+    /// Its pixels as RGBA bytes, row by row from the top.
+    pub pixels: Vec<u8>,
 }
 
 impl Default for StageUi {
@@ -39,6 +60,8 @@ impl Default for StageUi {
             root,
             nodes: HashMap::new(),
             order: Vec::new(),
+            new_images: Vec::new(),
+            next_image: 0,
         }
     }
 }
@@ -196,5 +219,31 @@ impl StageUi {
         self.world
             .ui(self.interface)
             .and_then(|state| state.list.clone())
+    }
+
+    /// Makes an image of `width` by `height` pixels from RGBA bytes, row
+    /// by row from the top, and returns what a texture rectangle or the
+    /// icon of a button names it by. The renderer takes it with the next
+    /// frame. Returns zero, which names no image, when an extent is zero or
+    /// the bytes are not four for every pixel.
+    pub fn create_image(&mut self, width: u32, height: u32, pixels: Vec<u8>) -> u64 {
+        let wanted = u64::from(width) * u64::from(height) * 4;
+        if wanted == 0 || pixels.len() as u64 != wanted {
+            return 0;
+        }
+        self.next_image += 1;
+        let id = IMAGE_BASE + self.next_image;
+        self.new_images.push(UiImage {
+            id,
+            width,
+            height,
+            pixels,
+        });
+        id
+    }
+
+    /// Gives up the images made since the last call, for the renderer.
+    pub fn take_images(&mut self) -> Vec<UiImage> {
+        std::mem::take(&mut self.new_images)
     }
 }

@@ -6,6 +6,7 @@ mod contacts;
 mod continuous;
 mod events;
 mod islands;
+mod joints;
 pub(crate) mod pairs;
 mod sleep;
 
