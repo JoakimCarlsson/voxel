@@ -80,6 +80,17 @@ pub(crate) struct Simulation {
     /// The thread that works out the fractures a pass starts, once a pass
     /// has started one.
     pub(crate) analyst: Option<Analyst>,
+    /// The thread that works out the fractures of the slow lane, those of
+    /// the structures that gave way, once a pass has started one.
+    pub(crate) slow_analyst: Option<Analyst>,
+    /// The thread that works on the structures of the held bodies, once one
+    /// was worked on.
+    pub(crate) structurer: Option<crate::structure::Structurer>,
+    /// The number the next work on a structure is started under.
+    pub(crate) next_ticket: u64,
+    /// The grid of each structure being worked on, by the number its work
+    /// was started under.
+    pub(crate) tickets: Vec<(u64, Handle)>,
     /// What the fractures of the pass collected last found, by stress field,
     /// for those not yet asked for.
     pub(crate) prepared: Vec<Option<Done>>,
@@ -130,6 +141,10 @@ impl Simulation {
             crushes: Vec::new(),
             fracture: None,
             analyst: None,
+            slow_analyst: None,
+            structurer: None,
+            next_ticket: 1,
+            tickets: Vec::new(),
             prepared: Vec::new(),
             colliders: crate::analysis::Colliders::default(),
             interpolation: true,

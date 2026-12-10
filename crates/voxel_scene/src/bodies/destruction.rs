@@ -8,6 +8,7 @@ use voxel_grid::{Color, VOXEL_SIZE_METERS};
 use voxel_math::{Transform, Vec3, select_max, select_min};
 use voxel_slot::Handle;
 
+use super::structure::Touch;
 use super::{Bodies, Body, Host, Kind, colliders};
 use crate::runtime::Failure;
 
@@ -25,6 +26,12 @@ const CRUSH_SHARE: f32 = 1.0;
 /// into crumbs, and the many small pieces of a blast cost no crush each.
 const CRUSH_MASS: f32 = 300.0;
 
+/// Kilograms the touching points of two bodies have to stop between them
+/// for their collision to do any damage when neither is a body a game
+/// made: what destruction broke off is not ground to dust by every knock
+/// against the rest of the rubble.
+const RUBBLE_MASS: f32 = 1000.0;
+
 /// The share of the impulse of a collision that is taken back when what was
 /// struck gave way with energy to spare.
 const CARRY_ON: f32 = 0.9;
@@ -36,6 +43,35 @@ const SCATTER: f32 = 0.3;
 
 /// The fastest rubble is thrown out sideways, in metres a second.
 const SCATTER_LIMIT: f32 = 7.0;
+
+/// Dynamic voxel bodies a scene holds before it begins to spare itself
+/// rubble: from here on a piece has to be larger to become a body.
+const RUBBLE_EASE: usize = 500;
+
+/// The fewest voxels of a piece that becomes a body while the scene holds no
+/// more than [`RUBBLE_EASE`] dynamic bodies.
+const CRUMB_CELLS: usize = 5;
+
+/// The most voxels a piece may have and still be spared to keep the scene
+/// from filling with rubble, however many bodies it holds: four cubic
+/// metres.
+const CRUMB_LIMIT: usize = 4000;
+
+/// The fewest voxels of a piece that becomes a body in a scene of `bodies`
+/// dynamic voxel bodies: [`CRUMB_CELLS`] up to [`RUBBLE_EASE`] of them, and
+/// from there growing with the fourth power of their number up to
+/// [`CRUMB_LIMIT`]. A collapse makes tens of thousands of pieces, most of
+/// them too small to be told apart in it, and every one costs the solver
+/// and the renderer as much as a slab: the more rubble there is, the less
+/// finely what breaks is broken up, and the more of the small rubble is
+/// dust.
+fn crumb_cells(bodies: usize) -> usize {
+    if bodies <= RUBBLE_EASE {
+        return CRUMB_CELLS;
+    }
+    let over = bodies as f64 / RUBBLE_EASE as f64;
+    ((CRUMB_CELLS as f64 * over.powi(4)) as usize).min(CRUMB_LIMIT)
+}
 
 /// Half cells from where a body is struck, along the way it is struck, that
 /// are looked through for the material that takes the hit.
@@ -65,6 +101,15 @@ const HOLE_BULGE: f32 = 1.3;
 /// it: the steps the host has to work the fracture out in without anything
 /// waiting for it.
 const LATENCY: u64 = 3;
+
+/// Passes between the one that starts the fracture of a body that gave way
+/// as a structure and the one that applies it. Such a fracture cuts a body
+/// through and through: the whole of it is searched for what came loose,
+/// and the pieces are as large as buildings, so it is given longer and a
+/// lane of its own, beside the fractures of what is merely hit. A held
+/// structure takes the lane twice, to crack and then to let go, so this is
+/// also how long its cracks show before it comes apart.
+const SLOW_LATENCY: u64 = 24;
 
 /// The most hits held for the bodies whose fractures are being worked out.
 const HELD_LIMIT: usize = 8 * IMPACT_LIMIT;
@@ -191,6 +236,12 @@ pub struct Analysis {
     /// anchors, how it is simulated, its physics body and the version of the
     /// grid its colliders were built from.
     pub body: Body,
+    /// The fewest voxels of a piece that is to become a body; a smaller
+    /// piece is pulverised.
+    pub crumb: usize,
+    /// Whether the fracture takes the slow lane, which is collected with
+    /// [`Host::collect_fractures`] for that lane.
+    pub slow: bool,
 }
 
 /// How an impact spreads over a grid.
@@ -397,6 +448,21 @@ pub(super) struct Damage {
     struck: Vec3,
     /// The impulses of the hits, summed.
     struck_weight: f32,
+    /// Whether the fracture of the body takes the slow lane: it is one of a
+    /// structure that gave way.
+    slow: bool,
+}
+
+impl Damage {
+    /// The index of the stress field of the damage.
+    pub(super) const fn slot(&self) -> u32 {
+        self.slot
+    }
+
+    /// Sends the fracture of the body down the slow lane.
+    pub(super) const fn take_slow_lane(&mut self) {
+        self.slow = true;
+    }
 }
 
 /// The fractures one pass started, which a later pass applies.
@@ -568,7 +634,7 @@ fn settling(bodies: &Bodies, first: Handle, second: Handle) -> bool {
 
 /// The damage a pass has gathered so far.
 #[derive(Default)]
-struct Pass {
+pub(super) struct Pass {
     /// The damage of each damaged body, in the order they were first hit.
     damages: Vec<Damage>,
     /// The place of the damage of each body in `damages`, by body index.
@@ -580,7 +646,7 @@ struct Pass {
 impl Pass {
     /// Whether the fracture of a body is being worked out, so that the body
     /// takes no damage in this pass.
-    fn is_busy(&self, handle: Handle) -> bool {
+    pub(super) fn is_busy(&self, handle: Handle) -> bool {
         self.busy
             .get(handle.index as usize)
             .copied()
@@ -589,7 +655,7 @@ impl Pass {
 
     /// The damage of a body, made when the body has none yet; none for a
     /// handle the pass does not know.
-    fn damage_of(&mut self, handle: Handle) -> Option<&mut Damage> {
+    pub(super) fn damage_of(&mut self, handle: Handle) -> Option<&mut Damage> {
         let entry = self.indices.get_mut(handle.index as usize)?;
         let damages = &mut self.damages;
         let position = *entry.get_or_insert_with(|| {
@@ -601,6 +667,7 @@ impl Pass {
                 contacts: Vec::new(),
                 struck: Vec3::ZERO,
                 struck_weight: 0.0,
+                slow: false,
             });
             damages.len() - 1
         });
@@ -750,9 +817,10 @@ impl Bodies {
         nothing
     }
 
-    /// Applies the fractures that are due, then turns this step's impacts,
-    /// blows and holes into damage and starts the fractures of the bodies
-    /// they damaged.
+    /// Applies the fractures that are due, collects and starts the work on
+    /// the structures of the held bodies, then turns this step's impacts,
+    /// blows and holes and the breaks of the structures into damage and
+    /// starts the fractures of the bodies they damaged.
     ///
     /// What a step breaks comes away [`LATENCY`] steps later: the host works
     /// a fracture out between the two passes, away from the thread that
@@ -763,23 +831,14 @@ impl Bodies {
         self.outcome.stats = Stats::default();
         self.outcome.breaks.clear();
         host.begin_pass();
-        while self
-            .flights
-            .front()
-            .is_some_and(|flight| flight.due <= self.physics_step)
-        {
-            let Some(flight) = self.flights.pop_front() else {
-                break;
-            };
-            host.collect_fractures();
-            for damage in &flight.damages {
-                self.fracture(host, damage)?;
-            }
+        for slow in [true, false] {
+            self.apply_flights(host, slow)?;
         }
         let settings = host.settings();
         if !settings.enabled {
             return Ok(());
         }
+        self.settle_structures(host);
         let impacts = host.impacts(settings.minimum_impact_speed);
         let blows = host.take_blows();
         let holes = host.take_holes();
@@ -788,12 +847,37 @@ impl Bodies {
             && holes.is_empty()
             && self.held_hits.is_empty()
             && self.held_holes.is_empty()
+            && !self.structure_breaks_wait()
         {
             return Ok(());
         }
         let outcome = self.destroy(host, &impacts, (&blows, &holes), &settings);
         host.end_pass();
         outcome
+    }
+
+    /// Applies the fractures of one lane that are due, the earliest first.
+    fn apply_flights<H: Host>(&mut self, host: &mut H, slow: bool) -> Result<(), Failure> {
+        loop {
+            let lane = if slow {
+                &mut self.slow_flights
+            } else {
+                &mut self.flights
+            };
+            if lane
+                .front()
+                .is_none_or(|flight| flight.due > self.physics_step)
+            {
+                return Ok(());
+            }
+            let Some(flight) = lane.pop_front() else {
+                return Ok(());
+            };
+            host.collect_fractures(slow);
+            for damage in &flight.damages {
+                self.fracture(host, damage)?;
+            }
+        }
     }
 
     /// Every body with its pose and the size of its grid in metres, in index
@@ -1069,7 +1153,7 @@ impl Bodies {
             }
         }
         pass.busy.resize(pass.indices.len(), false);
-        for flight in &self.flights {
+        for flight in self.flights.iter().chain(&self.slow_flights) {
             for damage in &flight.damages {
                 if let Some(busy) = pass.busy.get_mut(damage.body.index as usize) {
                     *busy = true;
@@ -1111,6 +1195,7 @@ impl Bodies {
         for impact in &strongest {
             kept.entry(pair_of(impact)).or_default().add(impact);
         }
+        let mut touches: Vec<Touch> = Vec::new();
         for &impact in &strongest {
             let first = owners.body_of(self, &impact.shape_a);
             let second = owners.body_of(self, &impact.shape_b);
@@ -1155,6 +1240,14 @@ impl Bodies {
             away.world = struck[1].1;
             let give = [1.0 / struck[0].0, 1.0 / struck[1].0];
             let heavy = all.mass >= CRUSH_MASS;
+            let rubble = [first, second].iter().all(|&handle| {
+                self.table
+                    .get(handle)
+                    .is_none_or(|body| body.kind != Kind::Dynamic || body.fragment)
+            });
+            if rubble && all.mass < RUBBLE_MASS {
+                continue;
+            }
             if heavy && lost > 0.0 && give[0] + give[1] > 0.0 {
                 let shares = [0, 1].map(|side| give[side] / (give[0] + give[1]));
                 let contact = |share: f32| Contact {
@@ -1171,16 +1264,42 @@ impl Bodies {
                 away.energy = lost * shares[1];
                 away.contact = Some(contact(shares[1]));
             }
+            for (side, body) in [first, second].into_iter().enumerate() {
+                touches.push(Touch {
+                    body,
+                    point: impact.point,
+                    speed: impact.closing_speed,
+                    mass: all.mass,
+                    room: room[side],
+                });
+            }
             self.accumulate(host, &mut pass, first, &toward, impact.impulse, settings)?;
             self.accumulate(host, &mut pass, second, &away, impact.impulse, settings)?;
         }
+        self.start_landings(host, &pass, &touches);
         self.strike(host, blows, &mut pass, settings)?;
         self.carve(host, holes, &mut pass)?;
+        let damaged: Vec<Handle> = pass.damages.iter().map(|damage| damage.body).collect();
+        for handle in damaged {
+            self.watch_structure(host, handle);
+        }
+        self.break_structures(host, &mut pass)?;
         let mut damages = pass.damages;
         if damages.is_empty() {
             return Ok(());
         }
         damages.sort_by_key(|item| item.body.index);
+        let dynamic = self
+            .table
+            .handles()
+            .iter()
+            .filter(|&&handle| {
+                self.table
+                    .get(handle)
+                    .is_some_and(|body| body.kind == Kind::Dynamic)
+            })
+            .count();
+        let crumb = crumb_cells(dynamic);
         let wanted: Vec<Analysis> = damages
             .iter()
             .filter_map(|damage| {
@@ -1188,14 +1307,26 @@ impl Bodies {
                 Some(Analysis {
                     slot: damage.slot,
                     body,
+                    crumb,
+                    slow: damage.slow,
                 })
             })
             .collect();
         host.start_fractures(&wanted);
-        self.flights.push_back(Flight {
-            due: self.physics_step + LATENCY,
-            damages,
-        });
+        let (slow, quick): (Vec<Damage>, Vec<Damage>) =
+            damages.into_iter().partition(|damage| damage.slow);
+        if !quick.is_empty() {
+            self.flights.push_back(Flight {
+                due: self.physics_step + LATENCY,
+                damages: quick,
+            });
+        }
+        if !slow.is_empty() {
+            self.slow_flights.push_back(Flight {
+                due: self.physics_step + SLOW_LATENCY,
+                damages: slow,
+            });
+        }
         Ok(())
     }
 
@@ -1221,6 +1352,7 @@ impl Bodies {
         let outcome = self.apply_fracture(host, damage, &body, &summary);
         host.end_fracture();
         outcome?;
+        self.structure_changed(handle);
         if summary.crush_passed > 0.0 && summary.crush_offered > 0.0 {
             let passed = select_min(summary.crush_passed / summary.crush_offered, 1.0);
             let same = |one: &Contact, other: &Contact| {
@@ -1418,7 +1550,8 @@ impl Bodies {
     /// dynamic piece lighter than [`SPIN_MASS_LIMIT`] is set spinning at
     /// [`SPIN_KICK`] about an axis that follows from the step and its handle.
     /// A piece with a scatter is also thrown out from where its source was
-    /// struck, across the direction it was struck along.
+    /// struck, across the direction it was struck along. A piece that is
+    /// still held in place has its structure watched from then on.
     fn make_piece<H: Host>(
         &mut self,
         host: &mut H,
@@ -1505,6 +1638,7 @@ impl Bodies {
             stored.rigid = created.rigid;
             stored.fixed = created.fixed;
         }
+        self.watch_structure(host, handle);
         host.split(&Split {
             source,
             piece: created.entity,
@@ -1534,6 +1668,22 @@ mod tests {
             fragment: source.is_some(),
             source: source.unwrap_or_default(),
         }
+    }
+
+    /// A scene with little rubble makes a body of every piece of five
+    /// voxels, and one with more asks for larger and larger pieces, up to a
+    /// limit.
+    #[test]
+    fn the_more_rubble_the_larger_the_least_piece() {
+        assert_eq!(crumb_cells(0), CRUMB_CELLS);
+        assert_eq!(crumb_cells(RUBBLE_EASE), CRUMB_CELLS);
+        let sizes: Vec<usize> = [600, 1000, 1500, 2500, 100_000]
+            .into_iter()
+            .map(crumb_cells)
+            .collect();
+        assert!(sizes[0] > CRUMB_CELLS);
+        assert!(sizes.windows(2).all(|pair| pair[0] <= pair[1]), "{sizes:?}");
+        assert_eq!(sizes[4], CRUMB_LIMIT);
     }
 
     /// A new piece ignores the body it broke off and the pieces that broke

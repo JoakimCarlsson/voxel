@@ -57,6 +57,8 @@ pub(crate) struct Job {
     pub(crate) anchor_sides: bool,
     /// Whether the body of the grid is dynamic.
     pub(crate) dynamic: bool,
+    /// The fewest cells of a piece that is to become a body.
+    pub(crate) crumb: usize,
     /// What the palette ids of the grid are made of.
     pub(crate) tables: Tables,
     /// The collision data the body of the grid has, when it is that of the
@@ -111,6 +113,8 @@ pub(crate) struct Done {
     pub(crate) anchor_sides: bool,
     /// Whether the body of the grid counted as dynamic.
     pub(crate) dynamic: bool,
+    /// The fewest cells of a piece that was to become a body.
+    pub(crate) crumb: usize,
 }
 
 /// Runs jobs on a few threads started for the call: the calling thread and
@@ -144,8 +148,9 @@ impl Spread for Helpers {
     }
 }
 
-/// Carves the holes of a job, crushes what its collisions pay for and finds
-/// its fracture, with `spread` for the work that can be dealt out.
+/// Carves the holes of a job, crushes what its collisions pay for, severs
+/// what its structure gave way at and finds its fracture, with `spread` for
+/// the work that can be dealt out.
 fn analyse(job: &mut Job, spread: &dyn Spread) -> Option<Fracture> {
     for (pose, hole) in &job.carves {
         job.damage.add_hole_on(&job.grid, pose, hole, spread);
@@ -153,11 +158,12 @@ fn analyse(job: &mut Job, spread: &dyn Spread) -> Option<Fracture> {
     for (pose, crush) in &job.crushes {
         job.damage.add_crush(&job.grid, pose, crush);
     }
-    Fracture::analyze_spread(
+    job.damage.sever(&job.grid, spread);
+    Fracture::analyze_sparing(
         &job.grid,
         &job.damage,
         (job.anchor_below, job.anchor_sides),
-        job.dynamic,
+        (job.dynamic, job.crumb),
         spread,
     )
 }
@@ -426,6 +432,7 @@ fn work_out(jobs: Vec<Job>, mut recycler: Option<&mut Recycler>) -> Vec<Done> {
             anchor_below: job.anchor_below,
             anchor_sides: job.anchor_sides,
             dynamic: job.dynamic,
+            crumb: job.crumb,
         })
         .collect()
 }

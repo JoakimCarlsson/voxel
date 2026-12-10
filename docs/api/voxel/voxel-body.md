@@ -119,6 +119,25 @@ that falls far is crushed where it lands and stays whole behind that; one
 that rests is not crushed. Crushed voxels come away as debris, cracked into
 rubble. Static bodies are crushed too, and `enabled` is the only switch.
 
+A static body that is held by `anchor_below` or `anchor_sides` also has to
+carry itself. Once destruction has touched it, a coarse model of its grid is
+asked whether every part can still pass its weight on to what holds the
+body, pressed through what is below it or, far less, hung from or leaning on
+what is beside it. The parts that cannot crack along the breaks first and
+come away 0.4 s later, in chunks of about seven metres with breaks that
+wander, and nothing else is touched: a hole in a wall or
+a roof leaves the rest standing, and a building that loses the walls under
+half of it loses that half. The body is measured as it was before the first
+damage, so whatever a game builds stands until it is damaged. What rests on
+such a body loads it, so a floor gives way under enough rubble, and a loose
+body that lands hard is measured once as it lands and breaks where it cannot
+bear being stopped. The work runs on a thread of its own and its breaks
+follow from the steps alone; they come a tenth of a second to a second after
+the damage that caused them. A scene with more than 500 dynamic voxel bodies
+makes fewer and larger pieces of what breaks, and leaves small debris where
+it is. [physics](../../physics.md) describes the model under Structural
+integrity.
+
 A split that turns a static voxel body dynamic replaces its static body with a
 rigid body and updates its entity's physics body slot. Each piece that leaves a
 body gets its own entity, which owns that piece's grid and physics body under

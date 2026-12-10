@@ -229,7 +229,11 @@ impl Cleared {
 
     /// Adds the cleared cells of one row, `cells`: to a box of its tile it
     /// overlaps or adjoins, else as a box of its own while there are fewer
-    /// than [`CLEARED_BOXES`], else to the box that grows least by it.
+    /// than [`CLEARED_BOXES`], else to the box of its tile that grows least
+    /// by it, and only when its tile has none to the box that does among
+    /// all, which is the box of its tile from then on. A change that clears
+    /// a building apart, hundreds of thousands of rows, then costs each row
+    /// the boxes of one tile.
     fn absorb(&mut self, cells: CellBox) {
         let tile = (cells.min.y >> CLEARED_TILE_SHIFT) as usize
             + self.across * (cells.min.z >> CLEARED_TILE_SHIFT) as usize;
@@ -237,6 +241,7 @@ impl Cleared {
             return;
         };
         let boxes = &mut self.boxes;
+        let grown = |held: CellBox| cells_of(united(held, cells)) - cells_of(held);
         let found = members
             .iter()
             .map(|&index| index as usize)
@@ -246,11 +251,16 @@ impl Cleared {
         } else if boxes.len() < CLEARED_BOXES {
             members.push(boxes.len() as u32);
             boxes.push(cells);
-        } else if let Some(held) = boxes
-            .iter_mut()
-            .min_by_key(|held| cells_of(united(**held, cells)) - cells_of(**held))
+        } else if let Some(index) = members
+            .iter()
+            .map(|&index| index as usize)
+            .filter(|&index| index < boxes.len())
+            .min_by_key(|&index| grown(boxes[index]))
         {
-            *held = united(*held, cells);
+            boxes[index] = united(boxes[index], cells);
+        } else if let Some(index) = (0..boxes.len()).min_by_key(|&index| grown(boxes[index])) {
+            boxes[index] = united(boxes[index], cells);
+            members.push(index as u32);
         }
     }
 }

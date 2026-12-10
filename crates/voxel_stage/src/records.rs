@@ -60,6 +60,22 @@ pub struct GridEntry {
     /// The content version at which the collision data of the grid is what
     /// the analysis of its last fracture made; zero for none.
     pub(crate) chained: u64,
+    /// The structure of the grid, once the body of the grid is watched and
+    /// while no thread is working on it.
+    pub(crate) structure: Option<Box<voxel_grid::Structure>>,
+    /// Whether the body of the grid is watched: it has a structure, here or
+    /// with the thread that works on it.
+    pub(crate) watched: bool,
+    /// What the structure gave way at that no fracture has severed yet.
+    pub(crate) cuts: Vec<voxel_grid::Severance>,
+    /// What rests on the body of the grid, once it is watched: the force of
+    /// each rigid body that touches it or fell asleep touching it, by the
+    /// patch of the grid it presses on, with where it acts, in the frame of
+    /// the grid.
+    pub(crate) resting: Vec<(voxel_physics::body::RigidHandle, [i32; 3], voxel_grid::Load)>,
+    /// The loads the structure of the grid was last worked on with, and the
+    /// sum of their forces in newtons.
+    pub(crate) pressed: (Vec<voxel_grid::Load>, f32),
 }
 
 impl GridEntry {
@@ -77,6 +93,11 @@ impl GridEntry {
             changed_since: 0,
             collision: None,
             chained: 0,
+            structure: None,
+            watched: false,
+            cuts: Vec::new(),
+            resting: Vec::new(),
+            pressed: (Vec::new(), 0.0),
         }
     }
 

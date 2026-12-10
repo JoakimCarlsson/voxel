@@ -597,7 +597,16 @@ What the failures leave behind is decided by connectivity, never per voxel:
 - A group of fewer than 5 voxels that would leave its body, debris or not,
   is pulverised instead of becoming a body: a crumb costs the solver and the
   renderer as much as a chunk and is not seen. Its voxels are reported as
-  breaks like the rest of the dust.
+  breaks like the rest of the dust. Once a scene holds more than 500 dynamic
+  voxel bodies that least size grows with the fourth power of their number,
+  up to 4000 voxels, debris is no longer cracked into rubble, and debris
+  that would come away as a piece below the least size does not fail at
+  all: it stays where it is, so nothing of it is lost. A collapse so makes
+  hundreds of chunks and not tens of thousands of crumbs.
+- A contact between two bodies neither of which a game made, pieces and
+  what is left of what they broke off, does no damage unless its points stop
+  1000 kg between them. Rubble that knocks against rubble is not ground to
+  dust.
 - Debris off a static body leaves along the accumulated impulse, but never
   faster than the closing speed of the impact that freed it. Without that cap a
   small failed mass divides a large impulse and the piece leaves at hundreds of
@@ -708,6 +717,141 @@ retained one and the cells left are the same either way; a hit on a block of
 seven million cells costs the few thousand around the crater. A grid a game
 filled is searched whole the first time it breaks, which is also when
 anything in it that was never joined to the rest comes away.
+
+### Structural integrity
+
+Connectivity alone lets a building hang from one brick. A static voxel body
+that is held, by `anchor_below` or `anchor_sides`, also has to carry itself:
+once destruction has touched it, it is asked whether every part of it can
+still pass its weight on to the ground, and the parts that cannot come away.
+Nothing is switched on per body, and an undamaged body costs nothing.
+
+The question is put to a coarse model of the grid (`voxel_grid::Structure`):
+
+- The grid is taken as blocks of 4, 8, 12, 16, 24, 32, 48 or 64 voxels a
+  side, the smallest size of which no more than 12,000 blocks hold voxels. A
+  ten storey building of five million voxels is about 10,000 blocks of 1.2 m.
+  A block weighs what its voxels weigh, and a block with an anchored voxel
+  is the ground.
+- Where voxels of two neighbouring blocks face each other across the shared
+  face there is a bond. It passes weight from one block to the other up to
+  the area of those voxel pairs times the mean of their materials'
+  `strength`, times ten when the weight presses down through it, a quarter
+  when it hangs from it, and 0.12 when it is passed sideways.
+- The structure stands when all the weight can be routed to the ground
+  through the bonds, none carrying more than it may. That is a maximum flow
+  (`voxel_grid::flow`, Dinic's algorithm on whole newtons). When it cannot,
+  the bonds that are full bound the blocks that have nowhere to put their
+  weight, and those blocks are not held.
+
+This is the lower bound of limit analysis with the moments left out. It asks
+whether some way of carrying the weight exists, not how the weight is shared
+between the ways, so a hole knocked in a wall leaves the wall standing with
+its weight going round the hole, sustained fire at one spot digs one hole,
+and nothing unzips bond by bond because a stiff path took more than its
+share. An earlier model solved the elastic equilibrium of the blocks as a
+frame and broke the most strained bonds in turn; it brought a building down
+from a hole in its roof and was removed.
+
+The flow tells whether weight can be passed on, not what lever it has, so
+parts that jut out are judged a second time. The blocks that are held, but
+not by what stands under them alone, are gathered into parts that hang
+together: a balcony, a floor between walls, a wall above a hole. The weight
+of each block times how far sideways it lies from where its part is joined
+to what stands by itself is the moment of the part; the joint resists with
+what its bonds hold pulled apart times half its height. A part whose moment
+is more tips, all of it: a shelf of concrete 0.8 m thick holds at 2.4 m and
+snaps off at 4 m, where one 2.4 m deep holds. This is a coarse stand-in for
+bending: the part goes whole, not at the section a beam would crack at.
+
+No building a game ships was designed by an engineer, and the strengths of
+the palette are far below those of real masonry. So a structure is first
+calibrated on the body as it was before the damage: while some of it would
+not be held under twice its weight, the bonds that bound that part are made
+to carry twice what they did, up to sixteen times, and what is not held even
+then, something set down loose in the grid, is left out for good. A
+structure stands as it was built, with a margin of two, and what comes down
+is what has lost enough of what held it.
+
+The blocks that are not held are severed from the rest, voxel by voxel and
+not along the faces of the blocks. Every block is given a part: held, or one
+of the chunks that come away; twelve blocks or more that come away together
+are chunks of about 7.2 m, each the blocks nearest one of a scatter of
+points, so the chunks differ in size and shape. A voxel is of the part of
+the block it lies in once it is moved by a smooth drift of up to a block, in
+waves a few blocks long with a finer roughness on top, and where two voxels
+of different parts touch, the one of the part that comes away goes as dust:
+a layer one voxel thick, along a surface that wanders, so the edge a break
+leaves on a wall or a roof is neither a straight line nor a stair of
+blocks. Blocks that are the ground lose nothing. The voxels are found by the
+thread that finds the fracture, on four threads, about 25 ms for half a
+building.
+
+A held structure cracks before it lets go. The step that finds it broken
+hands the fracture only patches of the breaks, a little more than half of
+them, so cracks one voxel wide open where it is about to come apart while
+the parts still hang together; the next fracture severs the rest, twenty
+four steps after the cracks showed. The fracture then finds what came loose
+by connectivity, as above, and makes bodies of it. Pieces that are still
+held are watched in their turn. Nothing leans or sags before it lets go: a
+part is rigid until it is severed.
+
+What rests on a structure loads it. After every step the force each rigid
+body presses on a watched body with is taken from the contact impulses,
+gathered in patches of 0.8 m of the body's frame, and smoothed over about
+five steps. Only a body slower than 0.5 m/s counts, and never for more than
+its own weight: what falls onto a structure strikes it, which is the
+business of the crush, and loads it once it lies. A body that falls asleep
+where it lies goes on pressing; one that is awake and no longer touches
+fades. The forces are added to the weight of the blocks within 1.2 m of
+where they act, and the structure is judged again when their sum has changed
+by a fifth and 20 kN. A floor that rubble piles up on gives way when the
+pile is more than it bears.
+
+A loose body is rigid while it flies, and is looked at when it lands hard:
+one whose box holds 27 m³ or more, that closes at 2 m/s or more and stops
+2000 kg or more against what it struck. It is taken as blocks of at least
+1.6 m of which those at the points it touched are the ground, under its
+weight times one plus 0.68 for every metre a second it closed at, at most
+eight times, and judged by what its materials hold, with no calibration.
+What cannot pass that on to the points it landed on is severed one voxel
+thin, so a slab that lands flat stays whole and a tower that lands on its
+end or a floor that lands on a wall breaks. A body is looked at once in
+thirty steps.
+
+The work is done on a thread of its own (`voxel_stage::structure`, the
+thread `voxel structure`), on a picture of the grid that is let go as soon
+as it is read. A pass hands over at most three structures at a time and the
+pass six steps later collects what was found, waiting if the thread is not
+done. The first piece of work reads the grid, about twenty milliseconds for
+a building, each of the next takes one step of the calibration, and from
+then on each judges the structure once, four to six milliseconds for ten
+thousand blocks. The breaks join the damage of a step, and the fracture
+that severs them takes a lane of its own with a thread of its own, applied
+twenty-four steps later and not three: it searches a whole building for
+what came loose and builds the collision data of pieces as large as houses,
+which takes about 130 ms. A held structure takes the lane twice, for its
+cracks and for its breaks. What breaks and when follows from the steps
+alone, as with every fracture.
+
+Seen on a ten storey tenement of 5.3 million voxels, headless at 1664x936:
+a stone through a wall, eight seconds of laser or fifteen of missiles or
+grenades at the roof, twenty seconds of missiles at a ground floor corner
+and fifty-five at one spot of the front each leave a hole and what the hole
+undermined on the ground, and the building standing without a mark
+elsewhere, at 4 to 8 ms a frame on average and 6 to 12 ms at the 99th
+percentile. With a third or half of the ground floor cut away the part above
+cracks, comes down as rubble within seconds and the rest stands with its
+rooms open (9 ms on average, 19 to 21 ms at the 99th percentile; the worst
+frames, 30 to 55 ms, are the two that hand the voxels of the cracked and of
+the new chunks to the renderer). With a whole storey cut out halfway up, the
+storeys above come down onto those below, which stand under the rubble (11
+and 25 ms). Measured when a break still took up to a dozen layers of voxels
+and not one, 5% of the voxels of the whole building were gone as dust after
+the third, 8% after the half and the storey, and 3% after fifteen seconds of
+grenades at the roof.
+`crates/voxel_grid/examples/structure_bench.rs` times the model on a
+building of its own.
 
 `crates/voxel_stage/examples/physics_stress.rs` runs piles, wrecked walls,
 resting scenes, cratered terrain and buildings blown apart with holes

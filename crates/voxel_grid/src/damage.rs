@@ -18,6 +18,7 @@ use crate::bands::{material_hardness, material_type};
 use crate::fracture::CellBits;
 use crate::grid::{Coord, Grid, VOXEL_SIZE_METERS};
 use crate::spread::{Alone, Spread, gather};
+use crate::structure::Severance;
 
 /// Metres from the edge of what breaks within which a cell is pulverised
 /// instead of coming away as debris.
@@ -286,6 +287,9 @@ pub struct Damage {
     /// listed once, as the first hole has it: the thousands of holes of a
     /// blast overlap, and each would otherwise list the cells again.
     taken: CellBits,
+    /// What structures gave way at, yet to be turned into cells by
+    /// [`Damage::sever`].
+    severances: Vec<Severance>,
 }
 
 /// The key of a cell: its coordinates packed so that keys are in grid order,
@@ -621,6 +625,7 @@ impl Damage {
             spare_energy: 0.0,
             crushed: Crushed::default(),
             taken: CellBits::new(grid.dims().volume()),
+            severances: Vec::new(),
         }
     }
 
@@ -840,6 +845,35 @@ impl Damage {
             if !self.taken.holds(index) {
                 self.taken.set(index);
                 self.carved.push((key, carved));
+            }
+        }
+    }
+
+    /// Keeps what a structure gave way at, to be severed in the grid by
+    /// [`Damage::sever`] before the fracture of the field is found.
+    pub fn add_severance(&mut self, severance: Severance) {
+        self.severances.push(severance);
+        self.holes += 2;
+    }
+
+    /// Severs what was kept with [`Damage::add_severance`]: the voxels of
+    /// `grid` that [`Severance::cells`] names, and that no hole or crush
+    /// took, are pulverised. Finding them takes going through the blocks
+    /// the breaks run through, as jobs of `spread`, so this is called where
+    /// the fracture is found and not where the structure gave way.
+    pub fn sever(&mut self, grid: &Grid, spread: &dyn Spread) {
+        let mut parted = Vec::new();
+        for severance in std::mem::take(&mut self.severances) {
+            severance.cells_on(grid, spread, &mut parted);
+        }
+        for coord in parted {
+            if !grid.contains(coord) {
+                continue;
+            }
+            let index = grid.index_of(coord);
+            if grid.cells().get(index).is_some_and(|&id| id != 0) && !self.taken.holds(index) {
+                self.taken.set(index);
+                self.carved.push((key(coord), Carved::Dust));
             }
         }
     }
@@ -1372,6 +1406,46 @@ mod tests {
         let crushed = damage.crushed();
         assert!(crushed.passed > 1.0e6, "{crushed:?}");
         assert!(crushed.passed < crushed.offered);
+    }
+
+    /// A fracture that spares rubble leaves debris that would come away as
+    /// a piece below the least size where it is: nothing of it fails, where
+    /// the plain fracture breaks it off.
+    #[test]
+    fn a_sparing_fracture_leaves_small_debris_in_place() {
+        let grid = layered();
+        let mut damage = Damage::new(&grid);
+        damage.add_crush(
+            &grid,
+            &Transform::IDENTITY,
+            &Crush {
+                point: Vec3::new(0.0, 2.0, 2.0),
+                direction: Vec3::new(1.0, 0.0, 0.0),
+                energy: (200.0 * 400.0 + 20.0) * CRUSH_COST,
+                against: None,
+            },
+        );
+        let Some(plain) = crate::fracture::Fracture::analyze(&grid, &damage, -1, false, true)
+        else {
+            panic!("the crush breaks cells off");
+        };
+        assert_eq!(plain.failed_cells().len(), 400);
+        let spared = crate::fracture::Fracture::analyze_sparing(
+            &grid,
+            &damage,
+            (-1, false),
+            (true, 4000),
+            &Alone,
+        );
+        assert!(spared.is_none(), "a piece of 400 cells is spared");
+        let kept = crate::fracture::Fracture::analyze_sparing(
+            &grid,
+            &damage,
+            (-1, false),
+            (true, 100),
+            &Alone,
+        );
+        assert!(kept.is_some_and(|found| found.failed_cells().len() == 400));
     }
 
     /// A crush takes rock for ten times and brick for three times what

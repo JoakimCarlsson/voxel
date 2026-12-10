@@ -58,6 +58,7 @@ mod queries;
 pub mod realize;
 pub mod records;
 pub mod stage;
+mod structure;
 pub mod ui;
 mod voxel_bodies;
 pub mod water;
