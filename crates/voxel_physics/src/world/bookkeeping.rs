@@ -21,6 +21,8 @@ pub(crate) struct BodyRecord {
     pub island_local: u32,
     /// Contact edges, `(contact id << 1) | side`.
     pub edges: Vec<u32>,
+    /// The joints of the body.
+    pub joints: Vec<crate::joint::Handle>,
     /// Whether the slot holds a live body.
     pub alive: bool,
 }
@@ -35,6 +37,7 @@ impl Default for BodyRecord {
             island: NULL_LINK,
             island_local: NULL_LINK,
             edges: Vec::new(),
+            joints: Vec::new(),
             alive: false,
         }
     }

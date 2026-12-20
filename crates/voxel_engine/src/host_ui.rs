@@ -1,6 +1,8 @@
 //! The game's interface in the frame: the events queued for it, its layout and
 //! drawing, and handing what it drew to the renderer.
 
+use std::collections::HashMap;
+
 use voxel_render::{Renderer, UiCommand, UiDrawData, UiVertex};
 use voxel_ui::Event;
 use voxel_ui::geometry::{Rect, Vec2};
@@ -16,6 +18,8 @@ pub struct InterfaceHost {
     events: Vec<Event>,
     /// The viewport last handed to the interface.
     viewport: Option<Vec2>,
+    /// The renderer's texture of each image the game made.
+    images: HashMap<u64, u64>,
 }
 
 impl InterfaceHost {
@@ -99,8 +103,14 @@ impl InterfaceHost {
     }
 
     /// Hands the renderer what the interface last drew, to be drawn over the
-    /// world of the next frame, with the atlas when it changed.
-    pub fn submit(scene: &Scene, renderer: &mut Renderer, pixels: (u32, u32)) {
+    /// world of the next frame, with the atlas when it changed and the
+    /// images the game made since the last frame.
+    pub fn submit(&mut self, scene: &mut Scene, renderer: &mut Renderer, pixels: (u32, u32)) {
+        for image in scene.ui_mut().take_images() {
+            let texture = renderer.create_ui_texture(image.width, image.height, &image.pixels);
+            self.images.insert(image.id, texture);
+        }
+        let images = &self.images;
         let Some(list) = scene.ui().draw_list() else {
             return;
         };
@@ -126,7 +136,10 @@ impl InterfaceHost {
                     first_index: command.first_index,
                     index_count: command.index_count,
                     clip: command.clip,
-                    texture: command.texture,
+                    texture: images
+                        .get(&command.texture)
+                        .copied()
+                        .unwrap_or(command.texture),
                 })
                 .collect();
             renderer.prepare_ui(

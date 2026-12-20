@@ -161,6 +161,7 @@ API reference:
 | [Box shape](docs/api/physics/box-shape.md) | The one collider type. |
 | [Shape cast](docs/api/physics/shape-cast.md) | Box sweeps and box overlaps against the physics world. |
 | [Physics material](docs/api/physics/physics-material.md) | The surface and bulk properties of one box shape. |
+| [Joint](docs/api/physics/joint.md) | A joint holds two bodies together: at a point and about an axis (a hinge), or altogether (a weld). |
 | [Physics world](docs/api/physics/physics-world.md) | The simulation, in the crate `voxel_physics`. |
 | [Ray cast](docs/api/physics/ray-cast.md) | `Query` describes a finite line segment through the physics world. |
 | [Ui](docs/api/ui/ui.md) | A scene's interface is one `voxel_ui` control tree: one `World` holding every control and theme, one interface inside it with a root control, the fallback theme, and the focus, hover and popup state that routing needs. |

@@ -122,7 +122,10 @@ fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
 /// `--after <frames>`, `--frames <count>`, `--profile <file>`,
 /// `--profile-warmup <frames>`, `--headless`, `--no-vsync`,
 /// `--fixed-frame-time`, `--live-environment`, `--wid <window>`, `--width <pixels>` and
-/// `--height <pixels>`.
+/// `--height <pixels>`. Without `--project` and `--scene`, the startup scene
+/// is the one the `project.voxel` beside the executable names, the first
+/// scene chosen when publishing, so a published game knows the scene it
+/// starts in before `run`.
 pub fn parse_run_options(arguments: impl IntoIterator<Item = OsString>) -> RunOptions {
     let bytes: Vec<Vec<u8>> = arguments
         .into_iter()
@@ -132,6 +135,14 @@ pub fn parse_run_options(arguments: impl IntoIterator<Item = OsString>) -> RunOp
     let live_environment = bytes
         .iter()
         .any(|argument| argument == b"--live-environment");
+    let project_root = path_from_bytes(parsed.project_root);
+    let mut startup_scene = path_from_bytes(parsed.startup_scene);
+    if project_root.as_os_str().is_empty()
+        && startup_scene.as_os_str().is_empty()
+        && let Some(shipped) = shipped_project()
+    {
+        startup_scene = shipped.startup_scene;
+    }
     RunOptions {
         window: WindowConfig {
             width: u32::try_from(parsed.width).unwrap_or(0),
@@ -139,8 +150,8 @@ pub fn parse_run_options(arguments: impl IntoIterator<Item = OsString>) -> RunOp
             embed_parent: parsed.embed_handle,
             ..WindowConfig::default()
         },
-        project_root: path_from_bytes(parsed.project_root),
-        startup_scene: path_from_bytes(parsed.startup_scene),
+        project_root,
+        startup_scene,
         screenshot: path_from_bytes(parsed.screenshot),
         screenshot_frame: parsed.screenshot_frame,
         max_frames: parsed.max_frames,
@@ -264,8 +275,9 @@ fn shipped_project() -> Option<ShippedProject> {
 }
 
 /// The asset root and the startup scene of a run: the options where they name
-/// them, then the project published beside the executable, then the current
-/// directory and no scene. A published asset root that is a file is the
+/// a project root, then the project published beside the executable, then the
+/// current directory. The options' scene wins; without one a published game
+/// starts in its first scene. A published asset root that is a file is the
 /// game's asset pack, which is mounted so the assets are read from it.
 ///
 /// # Errors
@@ -276,25 +288,20 @@ fn resolve_project(options: &RunOptions) -> EngineResult<(PathBuf, PathBuf)> {
     if !options.project_root.as_os_str().is_empty() {
         return Ok((options.project_root.clone(), options.startup_scene.clone()));
     }
-    let (root, shipped_scene) = match shipped_project() {
-        Some(shipped) => {
-            if shipped.asset_root.is_file() {
-                mount_pack(&shipped.asset_root).map_err(EngineError::new)?;
-            }
-            (shipped.asset_root, shipped.startup_scene)
-        }
-        None => (
-            std::env::current_dir()
-                .map_err(|problem| EngineError::new(format!("No current directory: {problem}")))?,
-            PathBuf::new(),
-        ),
+    let Some(shipped) = shipped_project() else {
+        let root = std::env::current_dir()
+            .map_err(|problem| EngineError::new(format!("No current directory: {problem}")))?;
+        return Ok((root, options.startup_scene.clone()));
     };
+    if shipped.asset_root.is_file() {
+        mount_pack(&shipped.asset_root).map_err(EngineError::new)?;
+    }
     let scene = if options.startup_scene.as_os_str().is_empty() {
-        shipped_scene
+        shipped.startup_scene
     } else {
         options.startup_scene.clone()
     };
-    Ok((root, scene))
+    Ok((shipped.asset_root, scene))
 }
 
 /// Loads the startup scene, when one is named, and starts the application.

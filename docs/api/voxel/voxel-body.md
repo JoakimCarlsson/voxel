@@ -105,6 +105,39 @@ metre the debris reaches from its middle, whose cells are pulverised as well.
 A light hit therefore chips voxels away, and a heavy one leaves a hole with a
 few chunks in it.
 
+A collision also crushes both bodies with the energy it loses, half the
+impulse times the closing speed. Each voxel takes its material's strength
+times its volume, and the weaker material of the two takes the larger share.
+The smaller body is crushed inwards from the contact, a layer off the face
+that struck, until the energy is spent or 6 m
+(`voxel_engine::grid::MAXIMUM_CRUSH_REACH`) from the contact. The larger one
+is crushed only where the smaller is in its way, a ragged hole of the size of
+what struck it. When what was struck gives way with energy to spare, the
+bodies get that share of their closing speed back, so a heavy piece goes on
+through the floor it broke and a boulder through wall after wall. A piece
+that falls far is crushed where it lands and stays whole behind that; one
+that rests is not crushed. Crushed voxels come away as debris, cracked into
+rubble. Static bodies are crushed too, and `enabled` is the only switch.
+
+A static body that is held by `anchor_below` or `anchor_sides` also has to
+carry itself. Once destruction has touched it, a coarse model of its grid is
+asked whether every part can still pass its weight on to what holds the
+body, pressed through what is below it or, far less, hung from or leaning on
+what is beside it. The parts that cannot crack along the breaks first and
+come away 0.4 s later, in chunks of about seven metres with breaks that
+wander, and nothing else is touched: a hole in a wall or
+a roof leaves the rest standing, and a building that loses the walls under
+half of it loses that half. The body is measured as it was before the first
+damage, so whatever a game builds stands until it is damaged. What rests on
+such a body loads it, so a floor gives way under enough rubble, and a loose
+body that lands hard is measured once as it lands and breaks where it cannot
+bear being stopped. The work runs on a thread of its own and its breaks
+follow from the steps alone; they come a tenth of a second to a second after
+the damage that caused them. A scene with more than 500 dynamic voxel bodies
+makes fewer and larger pieces of what breaks, and leaves small debris where
+it is. [physics](../../physics.md) describes the model under Structural
+integrity.
+
 A split that turns a static voxel body dynamic replaces its static body with a
 rigid body and updates its entity's physics body slot. Each piece that leaves a
 body gets its own entity, which owns that piece's grid and physics body under
@@ -142,7 +175,7 @@ as an explosion does. In the next physics step every voxel body within
 impulse there would leave, breaks where its material gives and sheds what
 comes loose, which flies along `direction` at no more than `speed` metres a
 second. A point in the air does nothing, and a body made in the last eight
-steps is left alone, as it is by impacts. An explosion is many such blows
+steps is left alone. An explosion is many such blows
 scattered through its radius: each breaks out a lump, so the debris is pieces
 of what stood there.
 

@@ -166,7 +166,7 @@ impl Fracture {
             below: anchor_below,
             sides: anchor_sides,
         };
-        Self::analyze_on(grid, damage, anchors, dynamic_source, &Alone)
+        Self::analyze_on(grid, damage, anchors, (dynamic_source, CRUMB_CELLS), &Alone)
     }
 
     /// Finds what [`Fracture::analyze`] finds, with the searches of large
@@ -181,20 +181,48 @@ impl Fracture {
         dynamic_source: bool,
         spread: &dyn Spread,
     ) -> Option<Self> {
+        Self::analyze_sparing(
+            grid,
+            damage,
+            (anchor_below, anchor_sides),
+            (dynamic_source, CRUMB_CELLS),
+            spread,
+        )
+    }
+
+    /// Finds what [`Fracture::analyze_spread`] finds, with a group that
+    /// leaves its source pulverised when it has fewer than `crumb` cells
+    /// and not [`CRUMB_CELLS`]: a scene that holds more rubble than it can
+    /// move spares itself the small pieces. With `crumb` above
+    /// [`CRUMB_CELLS`] the debris is not cracked either, so that it comes
+    /// away in the few chunks it broke off as, and debris that would come
+    /// away in a group of fewer than `crumb` cells does not fail at all: it
+    /// stays where it is and nothing of it is lost. `crumb` is never taken
+    /// for less than [`CRUMB_CELLS`].
+    pub fn analyze_sparing(
+        grid: &Grid,
+        damage: &Damage,
+        (anchor_below, anchor_sides): (i32, bool),
+        (dynamic_source, crumb): (bool, usize),
+        spread: &dyn Spread,
+    ) -> Option<Self> {
         let anchors = Anchors {
             below: anchor_below,
             sides: anchor_sides,
         };
-        Self::analyze_on(grid, damage, anchors, dynamic_source, spread)
+        let source = (dynamic_source, crumb.max(CRUMB_CELLS));
+        Self::analyze_on(grid, damage, anchors, source, spread)
     }
 
     /// Finds the fracture of a grid, as [`Fracture::analyze`] describes, with
-    /// its independent work run as jobs of `spread`.
+    /// its independent work run as jobs of `spread` and groups of fewer than
+    /// `crumb` cells pulverised, or, for debris with `crumb` above
+    /// [`CRUMB_CELLS`], left in place as [`Fracture::analyze_sparing`] says.
     fn analyze_on(
         grid: &Grid,
         damage: &Damage,
         anchors: Anchors,
-        dynamic_source: bool,
+        (dynamic_source, crumb): (bool, usize),
         spread: &dyn Spread,
     ) -> Option<Self> {
         let cells = grid.cells();
@@ -227,11 +255,32 @@ impl Fracture {
         if failed_cells.is_empty() {
             return None;
         }
-        crack(&mut debris, failed_cells.len());
-        let sites = sites_of(&failed_cells);
-        let held = RowsWithout::new(grid, &failed_cells);
+        if crumb <= CRUMB_CELLS {
+            crack(&mut debris, failed_cells.len());
+        }
+        let mut sites = sites_of(&failed_cells);
         let mut failed = debris_groups(dims, &debris, &sites, spread);
-        failed.retain(|group| group.count >= CRUMB_CELLS);
+        if crumb > CRUMB_CELLS {
+            let mut spared: Vec<(usize, usize)> = failed
+                .iter()
+                .filter(|group| group.count < crumb)
+                .flat_map(|group| group.runs.iter().map(|run| (run.start, run.len)))
+                .collect();
+            if !spared.is_empty() {
+                spared.sort_unstable();
+                failed_cells.retain(|cell| {
+                    let index = grid.index_of(cell.coord);
+                    let after = spared.partition_point(|run| run.0 <= index);
+                    after == 0 || index >= spared[after - 1].0 + spared[after - 1].1
+                });
+                if failed_cells.is_empty() {
+                    return None;
+                }
+                sites = sites_of(&failed_cells);
+            }
+        }
+        let held = RowsWithout::new(grid, &failed_cells);
+        failed.retain(|group| group.count >= crumb);
 
         let around = if grid.is_connected() || dims.volume() >= LOOK_AROUND_CELLS {
             solid_around(grid, &held, &sites, (anchors, dynamic_source), spread)
@@ -251,7 +300,7 @@ impl Fracture {
                     let bounds = (Coord { x: 0, y: 0, z: 0 }, whole);
                     let mut solid = label(dims, &held, bounds, anchors, (search, spread));
                     let retained = retained_group(&solid, dynamic_source);
-                    let skip = retained.filter(|&kept| solid[kept].count >= CRUMB_CELLS);
+                    let skip = retained.filter(|&kept| solid[kept].count >= crumb);
                     fill_runs(dims, search, &mut solid, skip);
                     (solid, retained)
                 });
@@ -268,8 +317,13 @@ impl Fracture {
         let mut cleared = loose;
         cleared.extend(runs_of(grid, &failed_cells));
         let whole_known = dynamic_source && !looked_around;
-        let (solid, retained) =
-            pulverise_crumbs(grid, solid, (retained, whole_known), &mut failed_cells);
+        let (solid, retained) = pulverise_crumbs(
+            grid,
+            solid,
+            (retained, whole_known),
+            crumb,
+            &mut failed_cells,
+        );
         let mut fracture = Self {
             failed_cells,
             solid,
@@ -370,7 +424,7 @@ const SPREAD_PIECES: usize = 32;
 pub const CRUMB_CELLS: usize = 5;
 
 /// Pulverises the crumbs among the groups that held: every group of fewer
-/// than [`CRUMB_CELLS`] cells other than the retained one is taken out of
+/// than `crumb` cells other than the retained one is taken out of
 /// `solid` and its cells are added to `failed`, which stays in grid order.
 /// With `retained_too`, which needs the runs of the retained group, a
 /// retained group that small goes as well and nothing is retained: what is
@@ -380,10 +434,11 @@ fn pulverise_crumbs(
     grid: &Grid,
     solid: Vec<Component>,
     (retained, retained_too): (Option<usize>, bool),
+    crumb: usize,
     failed: &mut Vec<FailedCell>,
 ) -> (Vec<Component>, Option<usize>) {
     let crumb = |index: usize, group: &Component| {
-        (retained_too || retained != Some(index)) && group.count < CRUMB_CELLS
+        (retained_too || retained != Some(index)) && group.count < crumb
     };
     if !solid
         .iter()

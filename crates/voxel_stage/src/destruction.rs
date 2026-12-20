@@ -2,6 +2,7 @@
 //! of the destruction pass that touches a grid, a physics body, an entity or
 //! the change log is performed here.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use voxel_grid::{Damage, Fracture, Spread, each_mut};
@@ -30,6 +31,53 @@ const SIDE_BY_SIDE: usize = 8;
 /// Most boxes of changed cells the colliders of a body are brought up to
 /// date with.
 const COLLIDER_BOXES: usize = 64;
+
+/// Kilograms a debris body has to stop at a touching point, the impulse over
+/// the closing speed, for the impact to count although it is debris.
+const CAUGHT_KILOGRAMS: f32 = 100.0;
+
+/// The share of the force a body pressed on a structure with that is kept
+/// from one step to the next: the force of a touching point jumps from step
+/// to step.
+const LOAD_KEPT: f32 = 0.8;
+
+/// Metres a second above which a body is not taken to rest on a structure.
+const LOAD_SPEED: f32 = 0.5;
+
+/// How many times its weight a body is taken to press on a structure with
+/// at most.
+const LOAD_WEIGHT: f32 = 1.0;
+
+/// Newtons below which the force of a body that no longer touches a
+/// structure is forgotten.
+const LOAD_LEAST: f32 = 50.0;
+
+/// The share of the forces a structure was worked on with that what rests
+/// on it has to change by, beside [`LOAD_SLACK`], for it to be worked on
+/// again.
+const LOAD_SHARE: f32 = 0.2;
+
+/// Newtons what rests on a structure has to change by, beside
+/// [`LOAD_SHARE`], for it to be worked on again: the weight of two tonnes.
+const LOAD_SLACK: f32 = 20_000.0;
+
+/// Metres along a side of the patches of a structure that what a body
+/// presses on it with is gathered in: a slab that lies on a floor loads the
+/// floor where it touches it and not at one point.
+const LOAD_PATCH: f32 = 0.8;
+
+/// The patch of [`LOAD_PATCH`] a point of the frame of a structure lies in.
+fn patch_of(at: Vec3) -> [i32; 3] {
+    [at.x, at.y, at.z].map(|along| (along / LOAD_PATCH).floor() as i32)
+}
+
+/// Where a body presses on a noted body: the place of the noted body among
+/// those noted, the index and generation of the rigid body, and the patch.
+type Pressing = (usize, u32, u32, [i32; 3]);
+
+/// What a body presses on a patch with in a step: the force, the points it
+/// touches at, each times its impulse, and the sum of the impulses.
+type Pressed = (Vec3, Vec3, f32);
 
 /// The worker threads of the physics world, as what the destruction of a
 /// grid spreads its jobs over.
@@ -85,6 +133,26 @@ impl<'a> StageHost<'a> {
             return Err(failure("the stress field is missing"));
         };
         Ok((&entry.grid, damage))
+    }
+
+    /// Hands the structure kept with a grid to the thread that works on
+    /// structures, with a picture of the grid as it is now, and returns the
+    /// number to collect it under; none when the grid keeps no structure.
+    fn send_structure(&mut self, grid: Handle) -> Option<u64> {
+        let sim = &mut self.stage.sim;
+        let entry = self.stage.grids.get_mut(grid)?;
+        let structure = entry.structure.take()?;
+        let ticket = sim.next_ticket;
+        sim.next_ticket += 1;
+        sim.tickets.push((ticket, grid));
+        sim.structurer
+            .get_or_insert_with(crate::structure::Structurer::new)
+            .start(crate::structure::Task {
+                ticket,
+                grid: entry.grid.clone(),
+                structure,
+            });
+        Some(ticket)
     }
 }
 
@@ -496,7 +564,10 @@ impl BodiesHost for StageHost<'_> {
     /// impact of a debris body is left out: a crumb neither
     /// breaks what it strikes nor breaks further itself, so the rubble of a
     /// blast does not stress the building it rains on cell by cell, a
-    /// thousand impacts a step.
+    /// thousand impacts a step. A crumb that stops at least
+    /// [`CAUGHT_KILOGRAMS`], its impulse over its closing speed, is caught
+    /// under something heavy, and that impact is kept: the weight behind it
+    /// is what lands.
     fn impacts(&mut self, minimum_closing_speed: f32) -> Vec<Impact> {
         let world = &self.stage.sim.world;
         let debris = |shape: voxel_physics::shape::Ref| {
@@ -510,8 +581,8 @@ impl BodiesHost for StageHost<'_> {
             .iter()
             .filter(|impact| {
                 impact.closing_speed >= minimum_closing_speed
-                    && !debris(impact.shape_a)
-                    && !debris(impact.shape_b)
+                    && (impact.impulse >= CAUGHT_KILOGRAMS * impact.closing_speed
+                        || (!debris(impact.shape_a) && !debris(impact.shape_b)))
             })
             .map(|impact| Impact {
                 shape_a: shape_ref(impact.shape_a),
@@ -602,6 +673,7 @@ impl BodiesHost for StageHost<'_> {
         sim.splits.clear();
         sim.damages.clear();
         sim.carves.clear();
+        sim.crushes.clear();
         sim.fracture = None;
         sim.last_piece_grid = Handle::default();
     }
@@ -666,6 +738,299 @@ impl BodiesHost for StageHost<'_> {
         Ok(())
     }
 
+    /// Notes a crush of the grid of a stress field; the thread that works
+    /// the fractures out crushes the cells.
+    fn add_crush(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+        pose: &Transform,
+        crush: &voxel_scene::Crush,
+    ) -> Result<(), voxel_scene::Failure> {
+        self.field(slot, grid)?;
+        let noted = &mut self.stage.sim.crushes;
+        let slot = slot as usize;
+        if noted.len() <= slot {
+            noted.resize_with(slot + 1, Vec::new);
+        }
+        noted[slot].push((
+            *pose,
+            voxel_grid::Crush {
+                point: crush.point,
+                direction: crush.direction,
+                energy: crush.energy,
+                against: crush.against,
+            },
+        ));
+        Ok(())
+    }
+
+    /// Makes the structure of the grid of a body, as the grid is now, under
+    /// the gravity of the world as the body is turned.
+    fn watch_structure(&mut self, body: &Body) {
+        let turned = self.pose(body).transform.basis.transposed();
+        let gravity = turned * self.stage.sim.world.gravity();
+        let Some(entry) = self.stage.grids.get_mut(body.grid) else {
+            return;
+        };
+        if entry.watched {
+            return;
+        }
+        entry.watched = true;
+        entry.cuts.clear();
+        entry.structure = Some(Box::new(voxel_grid::Structure::new(
+            &entry.grid,
+            voxel_grid::Hold {
+                below: body.anchor_below,
+                sides: body.anchor_sides,
+                gravity,
+            },
+        )));
+    }
+
+    /// Hands the structure of the grid of a body to the thread that works
+    /// on structures, with a picture of the grid as it is now and with what
+    /// rests on the body, when that has changed by more than a little since
+    /// the structure was last worked on.
+    fn start_structure(&mut self, body: &Body) -> Option<u64> {
+        let changed = self.structure_load_changed(body);
+        let entry = self.stage.grids.get_mut(body.grid)?;
+        if changed {
+            let loads: Vec<voxel_grid::Load> =
+                entry.resting.iter().map(|(_, _, load)| *load).collect();
+            let total = loads.iter().map(|load| load.force.length()).sum();
+            entry.pressed = (loads, total);
+        }
+        let loads = entry.pressed.0.clone();
+        entry.structure.as_mut()?.set_loads(loads);
+        self.send_structure(body.grid)
+    }
+
+    /// Gathers the force every rigid body presses on each noted body with,
+    /// from the touching points of the step that just ran, patch by patch
+    /// of [`LOAD_PATCH`] of the frame of the noted body, and brings what
+    /// rests on the noted bodies up to date with it: the force of a patch
+    /// follows what is measured by [`LOAD_KEPT`] a step, stays while the
+    /// body that pressed there sleeps, fades once it is awake and presses no
+    /// more, and is forgotten when the body is gone. Only a body slower than
+    /// [`LOAD_SPEED`] is measured, and never for more than
+    /// [`LOAD_WEIGHT`] times its weight: what falls onto a structure strikes
+    /// it, which is the business of the crush, and loads it once it lies.
+    fn note_structure_loads(&mut self, bodies: &[Body]) {
+        let poses: Vec<Transform> = bodies
+            .iter()
+            .map(|body| self.pose(body).transform.inverse_orthonormal())
+            .collect();
+        let world = &self.stage.sim.world;
+        let settings = world.settings();
+        let to_force = settings.substeps.max(1) as f32 / settings.fixed_step_seconds;
+        let mut pressing: BTreeMap<Pressing, Pressed> = BTreeMap::new();
+        for impact in world.impacts() {
+            let (fixed, rigid, toward) = if impact.shape_a.is_static() {
+                (impact.shape_a.fixed, impact.shape_b.rigid, -1.0)
+            } else if impact.shape_b.is_static() {
+                (impact.shape_b.fixed, impact.shape_a.rigid, 1.0)
+            } else {
+                continue;
+            };
+            if world
+                .find_rigid_body(rigid)
+                .is_none_or(|found| found.linear_velocity().length() > LOAD_SPEED)
+            {
+                continue;
+            }
+            let Some(place) = bodies
+                .iter()
+                .position(|body| static_of(body.fixed) == fixed)
+            else {
+                continue;
+            };
+            let at = poses[place].transform_point(impact.point);
+            let force = poses[place]
+                .basis
+                .apply(impact.normal * (toward * impact.impulse * to_force));
+            let found = pressing
+                .entry((place, rigid.index, rigid.generation, patch_of(at)))
+                .or_insert((Vec3::ZERO, Vec3::ZERO, 0.0));
+            found.0 += force;
+            found.1 += at * impact.impulse;
+            found.2 += impact.impulse;
+        }
+        for (place, body) in bodies.iter().enumerate() {
+            let world = &self.stage.sim.world;
+            let Some(entry) = self.stage.grids.get_mut(body.grid) else {
+                continue;
+            };
+            let mut measured: BTreeMap<(u32, u32), f32> = BTreeMap::new();
+            for (key, found) in pressing
+                .range((place, 0, 0, [i32::MIN; 3])..=(place, u32::MAX, u32::MAX, [i32::MAX; 3]))
+            {
+                *measured.entry((key.1, key.2)).or_insert(0.0) += found.0.length();
+            }
+            let pull = world.gravity().length();
+            let believed = |index: u32, generation: u32| {
+                let most = world
+                    .find_rigid_body(voxel_physics::body::RigidHandle::new(index, generation))
+                    .map_or(0.0, |found| found.mass() * pull * LOAD_WEIGHT);
+                let found = measured.get(&(index, generation)).copied().unwrap_or(0.0);
+                if found > most { most / found } else { 1.0 }
+            };
+            entry.resting.retain_mut(|(rigid, patch, load)| {
+                match pressing.remove(&(place, rigid.index, rigid.generation, *patch)) {
+                    Some((force, points, impulse)) => {
+                        let force = force * believed(rigid.index, rigid.generation);
+                        load.force = load.force * LOAD_KEPT + force * (1.0 - LOAD_KEPT);
+                        if impulse > 0.0 {
+                            load.at = points / impulse;
+                        }
+                        true
+                    }
+                    None => match world.find_rigid_body(*rigid) {
+                        None => false,
+                        Some(resting) if resting.sleeping() => true,
+                        Some(_) => {
+                            load.force *= LOAD_KEPT;
+                            load.force.length() >= LOAD_LEAST
+                        }
+                    },
+                }
+            });
+            let fresh: Vec<_> = pressing
+                .range((place, 0, 0, [i32::MIN; 3])..=(place, u32::MAX, u32::MAX, [i32::MAX; 3]))
+                .filter(|(_, found)| found.2 > 0.0)
+                .map(|(key, found)| {
+                    (
+                        voxel_physics::body::RigidHandle::new(key.1, key.2),
+                        key.3,
+                        voxel_grid::Load {
+                            at: found.1 / found.2,
+                            force: found.0 * (believed(key.1, key.2) * (1.0 - LOAD_KEPT)),
+                        },
+                    )
+                })
+                .collect();
+            entry.resting.extend(fresh);
+        }
+    }
+
+    /// Whether the forces that rest on the grid of a body sum to more or
+    /// less than those its structure was last worked on with by more than
+    /// [`LOAD_SHARE`] of them and [`LOAD_SLACK`].
+    fn structure_load_changed(&mut self, body: &Body) -> bool {
+        self.stage.grids.get(body.grid).is_some_and(|entry| {
+            let total: f32 = entry
+                .resting
+                .iter()
+                .map(|(_, _, load)| load.force.length())
+                .sum();
+            (total - entry.pressed.1).abs() > entry.pressed.1 * LOAD_SHARE + LOAD_SLACK
+        })
+    }
+
+    /// Makes the structure of a loose body as it lands, resting on the
+    /// points it touches under its weight times what stopping it takes, or
+    /// goes on with the one made before, and hands it to the thread.
+    fn start_landing(&mut self, body: &Body, landing: Option<(&[Vec3], f32)>) -> Option<u64> {
+        if let Some((supports, weight)) = landing {
+            let turned = self.pose(body).transform.basis.transposed();
+            let gravity = turned * self.stage.sim.world.gravity() * weight;
+            let entry = self.stage.grids.get_mut(body.grid)?;
+            entry.watched = false;
+            entry.cuts.clear();
+            entry.structure = Some(Box::new(voxel_grid::Structure::resting(
+                &entry.grid,
+                gravity,
+                supports.to_vec(),
+            )));
+        }
+        self.send_structure(body.grid)
+    }
+
+    /// Lets the structure of the grid of a body go.
+    fn end_landing(&mut self, body: &Body) {
+        if let Some(entry) = self.stage.grids.get_mut(body.grid) {
+            entry.structure = None;
+        }
+    }
+
+    /// Takes what the thread found for a ticket and gives the structure
+    /// back to its grid, with the bonds it gave way at.
+    fn collect_structure(&mut self, ticket: u64, body: Option<&Body>) -> voxel_scene::Settling {
+        let sim = &mut self.stage.sim;
+        let place = sim.tickets.iter().position(|(sent, _)| *sent == ticket);
+        let grid = place.map(|place| sim.tickets.swap_remove(place).1);
+        let worked = sim
+            .structurer
+            .as_mut()
+            .and_then(|structurer| structurer.collect(ticket));
+        let (Some(worked), Some(grid)) = (worked, grid) else {
+            return voxel_scene::Settling::Settled;
+        };
+        let Some(entry) = self.stage.grids.get_mut(grid) else {
+            return voxel_scene::Settling::Settled;
+        };
+        if body.is_none_or(|body| body.grid != grid) {
+            entry.watched = false;
+            entry.cuts.clear();
+            return voxel_scene::Settling::Settled;
+        }
+        entry.structure = Some(worked.structure);
+        match worked.found {
+            voxel_grid::Settling::Settled => voxel_scene::Settling::Settled,
+            voxel_grid::Settling::Working => voxel_scene::Settling::Working,
+            voxel_grid::Settling::Broken(severance) => {
+                entry.cuts.push(severance);
+                voxel_scene::Settling::Broken
+            }
+        }
+    }
+
+    /// Hands what the structure of a grid gave way at to its stress field,
+    /// for the thread that finds the fracture to sever.
+    fn add_structure_breaks(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+    ) -> Result<(), voxel_scene::Failure> {
+        let cuts = self
+            .stage
+            .grids
+            .get_mut(grid)
+            .map(|entry| std::mem::take(&mut entry.cuts))
+            .unwrap_or_default();
+        let (_, damage) = self.field(slot, grid)?;
+        for severance in cuts {
+            damage.add_severance(severance);
+        }
+        Ok(())
+    }
+
+    /// Hands the cracks of what the structure of a grid gave way at to its
+    /// stress field, and keeps the breaks themselves.
+    fn add_structure_cracks(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+    ) -> Result<(), voxel_scene::Failure> {
+        let cracks: Vec<voxel_grid::Severance> = self
+            .stage
+            .grids
+            .get(grid)
+            .map(|entry| {
+                entry
+                    .cuts
+                    .iter()
+                    .map(voxel_grid::Severance::cracks)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (_, damage) = self.field(slot, grid)?;
+        for severance in cracks {
+            damage.add_severance(severance);
+        }
+        Ok(())
+    }
+
     /// Hands the stress fields and the holes of the pass to the thread that
     /// works fractures out, each with a picture of its grid as it is now,
     /// which shares the voxels of the grid and costs nothing to take, and
@@ -678,8 +1043,9 @@ impl BodiesHost for StageHost<'_> {
             .map(Some)
             .collect();
         let mut carves = std::mem::take(&mut stage.sim.carves);
+        let mut crushes = std::mem::take(&mut stage.sim.crushes);
         let world = &stage.sim.world;
-        let jobs: Vec<Job> = wanted
+        let jobs: Vec<(bool, Job)> = wanted
             .iter()
             .filter_map(|wanted| {
                 let body = &wanted.body;
@@ -706,42 +1072,55 @@ impl BodiesHost for StageHost<'_> {
                     },
                     Vec::new(),
                 ));
-                Some(Job {
+                let job = Job {
                     slot: wanted.slot,
                     grid: entry.grid.clone(),
                     damage: damages.get_mut(slot)?.take()?,
                     carves: carves.get_mut(slot).map(std::mem::take).unwrap_or_default(),
+                    crushes: crushes
+                        .get_mut(slot)
+                        .map(std::mem::take)
+                        .unwrap_or_default(),
                     anchor_below: body.anchor_below,
                     anchor_sides: body.anchor_sides,
                     dynamic: body.kind == BodyKind::Dynamic,
+                    crumb: wanted.crumb,
                     tables: Tables {
                         physical,
                         materials,
                     },
                     collision,
                     chained: entry.chained == version,
-                })
+                };
+                Some((wanted.slow, job))
             })
             .collect();
-        stage
-            .sim
-            .analyst
-            .get_or_insert_with(Analyst::new)
-            .start(jobs);
+        let (slow, quick): (Vec<_>, Vec<_>) = jobs.into_iter().partition(|(slow, _)| *slow);
+        let sim = &mut stage.sim;
+        for (lane, analyst, jobs) in [
+            (false, &mut sim.analyst, quick),
+            (true, &mut sim.slow_analyst, slow),
+        ] {
+            if wanted.iter().any(|wanted| wanted.slow == lane) {
+                analyst
+                    .get_or_insert_with(Analyst::new)
+                    .start(jobs.into_iter().map(|(_, job)| job).collect());
+            }
+        }
     }
 
-    /// Collects what the fractures of the earliest pass not yet collected
-    /// found, by stress field, which waits for the thread when it has not
-    /// finished.
-    fn collect_fractures(&mut self) {
+    /// Collects what the fractures of one lane of the earliest pass not yet
+    /// collected for it found, by stress field, which waits for the thread
+    /// of the lane when it has not finished.
+    fn collect_fractures(&mut self, slow: bool) {
         let sim = &mut self.stage.sim;
         sim.prepared.clear();
-        for done in sim
-            .analyst
-            .as_mut()
-            .map(Analyst::collect)
-            .unwrap_or_default()
-        {
+        let analyst = if slow {
+            &mut sim.slow_analyst
+        } else {
+            &mut sim.analyst
+        };
+        for done in analyst.as_mut().map(Analyst::collect).unwrap_or_default() {
             let slot = done.slot as usize;
             if sim.prepared.len() <= slot {
                 sim.prepared.resize_with(slot + 1, || None);
@@ -783,14 +1162,15 @@ impl BodiesHost for StageHost<'_> {
         let found = if unchanged {
             done.fracture
         } else {
-            Fracture::analyze_spread(
+            Fracture::analyze_sparing(
                 &entry.grid,
                 &done.damage,
                 (anchor_below, anchor_sides),
-                dynamic,
+                (dynamic, done.crumb),
                 &Threads(sim.world.workers()),
             )
         };
+        let crushed = done.damage.crushed();
         let summary = found.as_ref().map(|fracture| Summary {
             failed_voxels: u32::try_from(fracture.failed_cells().len()).unwrap_or(u32::MAX),
             solid_count: u32::try_from(fracture.groups(voxel_grid::Group::Solid).len())
@@ -802,6 +1182,8 @@ impl BodiesHost for StageHost<'_> {
                 .and_then(|index| i32::try_from(index).ok())
                 .unwrap_or(-1),
             failed_mass: fracture.failed_mass(),
+            crush_offered: crushed.offered,
+            crush_passed: crushed.passed,
         });
         sim.fracture = found;
         Ok(summary)
@@ -1004,6 +1386,7 @@ impl BodiesHost for StageHost<'_> {
                 anchor_sides: false,
                 collider_version: 0,
                 created_step: piece.created_step,
+                source: piece.source_body,
                 fragment: true,
             },
         );
@@ -1018,6 +1401,38 @@ impl BodiesHost for StageHost<'_> {
             grid,
             entity,
         })
+    }
+
+    /// Takes back part of the impulse two shapes stopped each other with:
+    /// each rigid body is sped up by the impulse over its mass, at most by
+    /// its share by mass of the limit.
+    fn carry_on(
+        &mut self,
+        first: &ShapeRef,
+        second: &ShapeRef,
+        normal: Vec3,
+        (impulse, limit): (f32, f32),
+    ) {
+        let world = &mut self.stage.sim.world;
+        let bodies = [first, second].map(|shape| {
+            (!shape.fixed.is_valid() && shape.rigid.is_valid())
+                .then(|| rigid_of(shape.rigid))
+                .filter(|&rigid| world.has_rigid_body(rigid))
+        });
+        let light = bodies
+            .map(|rigid| rigid.map_or(0.0, |rigid| world.rigid_body_mut(rigid).inverse_mass()));
+        let both = light[0] + light[1];
+        if both <= 0.0 || !impulse.is_finite() || impulse <= 0.0 || !limit.is_finite() {
+            return;
+        }
+        for (side, toward) in [(0, 1.0), (1, -1.0)] {
+            if let Some(rigid) = bodies[side] {
+                let speed = (impulse * light[side]).min(limit * (light[side] / both));
+                let body = world.rigid_body_mut(rigid);
+                let velocity = body.linear_velocity();
+                body.set_linear_velocity(velocity + normal * (toward * speed));
+            }
+        }
     }
 
     /// Keeps a split and logs it.

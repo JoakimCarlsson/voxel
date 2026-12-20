@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use voxel_grid::{
-    Alone, Damage, Fracture, Grid, Group, Hole, Spread, VOXEL_SIZE_METERS, each_mut, gather,
+    Alone, Crush, Damage, Fracture, Grid, Group, Hole, Spread, VOXEL_SIZE_METERS, each_mut, gather,
 };
 use voxel_math::Transform;
 use voxel_physics::material::Material;
@@ -48,12 +48,17 @@ pub(crate) struct Job {
     /// The holes to carve out of the grid first, each with the pose of the
     /// body that owns the grid.
     pub(crate) carves: Vec<(Transform, Hole)>,
+    /// The crushes of the grid, worked out after the holes, each with the
+    /// pose of the body that owns the grid.
+    pub(crate) crushes: Vec<(Transform, Crush)>,
     /// The layer at or below which a group of cells is anchored.
     pub(crate) anchor_below: i32,
     /// Whether a group that reaches a vertical face of the grid is anchored.
     pub(crate) anchor_sides: bool,
     /// Whether the body of the grid is dynamic.
     pub(crate) dynamic: bool,
+    /// The fewest cells of a piece that is to become a body.
+    pub(crate) crumb: usize,
     /// What the palette ids of the grid are made of.
     pub(crate) tables: Tables,
     /// The collision data the body of the grid has, when it is that of the
@@ -108,6 +113,8 @@ pub(crate) struct Done {
     pub(crate) anchor_sides: bool,
     /// Whether the body of the grid counted as dynamic.
     pub(crate) dynamic: bool,
+    /// The fewest cells of a piece that was to become a body.
+    pub(crate) crumb: usize,
 }
 
 /// Runs jobs on a few threads started for the call: the calling thread and
@@ -141,17 +148,22 @@ impl Spread for Helpers {
     }
 }
 
-/// Carves the holes of a job and finds its fracture, with `spread` for the
-/// work that can be dealt out.
+/// Carves the holes of a job, crushes what its collisions pay for, severs
+/// what its structure gave way at and finds its fracture, with `spread` for
+/// the work that can be dealt out.
 fn analyse(job: &mut Job, spread: &dyn Spread) -> Option<Fracture> {
     for (pose, hole) in &job.carves {
         job.damage.add_hole_on(&job.grid, pose, hole, spread);
     }
-    Fracture::analyze_spread(
+    for (pose, crush) in &job.crushes {
+        job.damage.add_crush(&job.grid, pose, crush);
+    }
+    job.damage.sever(&job.grid, spread);
+    Fracture::analyze_sparing(
         &job.grid,
         &job.damage,
         (job.anchor_below, job.anchor_sides),
-        job.dynamic,
+        (job.dynamic, job.crumb),
         spread,
     )
 }
@@ -420,6 +432,7 @@ fn work_out(jobs: Vec<Job>, mut recycler: Option<&mut Recycler>) -> Vec<Done> {
             anchor_below: job.anchor_below,
             anchor_sides: job.anchor_sides,
             dynamic: job.dynamic,
+            crumb: job.crumb,
         })
         .collect()
 }

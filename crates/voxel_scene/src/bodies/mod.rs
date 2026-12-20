@@ -10,6 +10,7 @@
 
 mod colliders;
 mod destruction;
+mod structure;
 
 use voxel_diagnostic::{active, names};
 use voxel_math::{Transform, Vec3};
@@ -22,9 +23,10 @@ pub use colliders::{
     build_changed as build_changed_colliders,
 };
 pub use destruction::{
-    Analysis, Blow, Break, Carve, Component, FailedCell, Group, Hole, Impact, ImpactParams, Motion,
-    Piece, Pose, Replaced, Settings, ShapeRef, Split, Stats, Summary,
+    Analysis, Blow, Break, Carve, Component, Crush, FailedCell, Group, Hole, Impact, ImpactParams,
+    Motion, Piece, Pose, Replaced, Settings, ShapeRef, Split, Stats, Summary,
 };
+pub use structure::Settling;
 
 /// A profiler zone open until it is dropped.
 struct Scope(i32);
@@ -79,6 +81,9 @@ pub struct Body {
     pub created_step: u64,
     /// Whether destruction made the body, so that it may be debris.
     pub fragment: bool,
+    /// The body the body broke off, for one destruction made; that body may
+    /// be gone since.
+    pub source: Handle,
 }
 
 /// The actions the physics step asks of whoever owns the scene's objects.
@@ -153,17 +158,30 @@ pub trait Host {
     /// holes of one field are carved in that order, when its fracture is
     /// worked out.
     fn add_holes(&mut self, carves: &[Carve], holes: &[Hole]) -> Result<(), Failure>;
+    /// Notes a crush of the grid of a stress field, which is made for the
+    /// grid when the slot is the next one. The crushes of one field are
+    /// worked out in the order they were noted, after its holes, when its
+    /// fracture is worked out. `pose` is that of the body that owns the grid.
+    fn add_crush(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+        pose: &Transform,
+        crush: &Crush,
+    ) -> Result<(), Failure>;
     /// Starts working out what the stress fields and holes of the pass
     /// break, for each of `wanted`, and takes the stress fields of the pass
     /// with it. The host may work them out on other threads while the scene
     /// goes on; a later pass collects them with
-    /// [`Host::collect_fractures`].
+    /// [`Host::collect_fractures`], those of the slow lane apart from the
+    /// others.
     fn start_fractures(&mut self, wanted: &[Analysis]);
-    /// Collects what the fractures of the earliest pass not yet collected
-    /// found, waiting for them when they are still being worked out, for
-    /// [`Host::analyze`] to hand out. Called once for every call of
-    /// [`Host::start_fractures`], in the same order.
-    fn collect_fractures(&mut self);
+    /// Collects what the fractures of one lane of the earliest pass not yet
+    /// collected for that lane found, waiting for them when they are still
+    /// being worked out, for [`Host::analyze`] to hand out. Called once for
+    /// every call of [`Host::start_fractures`] that had a fracture of the
+    /// lane, in the same order.
+    fn collect_fractures(&mut self, slow: bool);
     /// What the fracture of a stress field of the pass collected last found,
     /// keeping the fracture; none when nothing fails or nothing was started.
     /// The grid, the anchors and whether the body is dynamic are those of
@@ -198,6 +216,55 @@ pub trait Host {
         pose: &Transform,
         motion: &Motion,
     ) -> Result<Replaced, Failure>;
+    /// Takes back part of the impulse two shapes stopped each other with,
+    /// when what one of them struck gave way: the newton seconds of `push`
+    /// along `normal`, which points from the first to the second, push the
+    /// first on along it and the second back. Neither body is sped up by
+    /// more than its share by mass of the metres a second of `push`; a body
+    /// that does not move takes nothing, and a shape whose body is gone is
+    /// passed over.
+    fn carry_on(&mut self, first: &ShapeRef, second: &ShapeRef, normal: Vec3, push: (f32, f32));
+    /// Notes a body that is held in place as it is now, as what its
+    /// structure is built like: what each part of it carries then is what
+    /// the part is taken to bear with a margin. A body that was noted is
+    /// left as it was.
+    fn watch_structure(&mut self, body: &Body);
+    /// Starts working out whether the structure of a noted body holds as
+    /// the body is now, and returns the number to collect it under; none
+    /// for a body that was not noted or whose work is in progress. The host
+    /// may work on another thread while the scene goes on.
+    fn start_structure(&mut self, body: &Body) -> Option<u64>;
+    /// Collects the work started under `ticket`, waiting for it when it is
+    /// still in progress. `body` is the body the work was started for, or
+    /// none when it is gone or no longer held, and the work is dropped.
+    /// Where a structure gave way is kept for
+    /// [`Host::add_structure_breaks`].
+    fn collect_structure(&mut self, ticket: u64, body: Option<&Body>) -> Settling;
+    /// Hands the breaks kept of the structure of a grid to a stress field,
+    /// which is made for the grid when the slot is the next one: the
+    /// fracture of the field severs the structure there.
+    fn add_structure_breaks(&mut self, slot: u32, grid: Handle) -> Result<(), Failure>;
+    /// Hands the cracks the breaks kept of the structure of a grid start
+    /// with to a stress field, as [`Host::add_structure_breaks`] hands the
+    /// breaks, and goes on keeping the breaks: the fracture of the field
+    /// cracks the structure where it is about to come apart.
+    fn add_structure_cracks(&mut self, slot: u32, grid: Handle) -> Result<(), Failure>;
+    /// Notes what rests on each of the noted bodies `bodies` after the step
+    /// that just ran: the force of every body that touches it. What fell
+    /// asleep on a body goes on pressing on it.
+    fn note_structure_loads(&mut self, bodies: &[Body]);
+    /// Whether what rests on a noted body differs by more than a little
+    /// from what its structure was last worked on with.
+    fn structure_load_changed(&mut self, body: &Body) -> bool;
+    /// Starts working out whether a loose body breaks as it lands, as
+    /// [`Host::start_structure`] does for a held one, and returns the number
+    /// to collect it under with [`Host::collect_structure`]. With `landing`,
+    /// the points of the frame of the body it lands on and how many times
+    /// its weight it bears while it is stopped, the work is begun, with the
+    /// body as it is now; without, the work begun before is gone on with.
+    fn start_landing(&mut self, body: &Body, landing: Option<(&[Vec3], f32)>) -> Option<u64>;
+    /// Forgets the work on the landing of a body.
+    fn end_landing(&mut self, body: &Body);
     /// Destroys a voxel body's physics body and grid and clears its records.
     fn destroy_body(&mut self, entity: Handle, handle: Handle, body: &Body) -> Result<(), Failure>;
     /// Creates the grid, physics body and entity of a piece of the kept
@@ -237,12 +304,23 @@ pub struct Bodies {
     outcome: Outcome,
     /// The fractures being worked out, the ones started first in front.
     flights: std::collections::VecDeque<destruction::Flight>,
+    /// The fractures of the slow lane being worked out, the ones started
+    /// first in front.
+    slow_flights: std::collections::VecDeque<destruction::Flight>,
     /// The hits on bodies that do not move whose fractures were being worked
     /// out, for the pass after those are applied.
     held_hits: Vec<destruction::HeldHit>,
     /// The holes that reached bodies whose fractures were being worked out,
     /// each with its body, for the pass after those are applied.
     held_holes: Vec<(Handle, Hole)>,
+    /// The held bodies whose structures are followed, in the order they
+    /// were first damaged.
+    watches: Vec<structure::Watch>,
+    /// The loose bodies that are looked at as they land, in the order they
+    /// landed.
+    landings: Vec<structure::Landing>,
+    /// The bodies looked at as they landed, each with the step it was.
+    landed: Vec<(Handle, u64)>,
 }
 
 /// What a destruction pass did.

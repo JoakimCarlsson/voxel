@@ -328,6 +328,7 @@ impl world::World {
             }
         }
         self.wake_kinematic_contacts();
+        self.wake_kinematic_joints();
     }
 
     /// Wakes sleeping sets touching kinematic bodies that are moving.

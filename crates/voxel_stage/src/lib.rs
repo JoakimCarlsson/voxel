@@ -58,6 +58,7 @@ mod queries;
 pub mod realize;
 pub mod records;
 pub mod stage;
+mod structure;
 pub mod ui;
 mod voxel_bodies;
 pub mod water;
@@ -87,7 +88,7 @@ pub use realize::{
 };
 pub use records::{GridEntry, VoxelBodyConfig, default_palette};
 pub use stage::Stage;
-pub use ui::StageUi;
+pub use ui::{StageUi, UiImage};
 pub use voxel_bodies::VOXEL_BODY_ANGULAR_DAMP;
 pub use voxel_scene::{
     Body, BodyKind, Break, DestructionStats, Settings as DestructionSettings,

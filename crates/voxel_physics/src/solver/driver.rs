@@ -158,6 +158,9 @@ pub struct Inputs<'a> {
     pub bodies: &'a [BodyInput],
     /// Motion of each static body, indexed by static body slot.
     pub static_motions: &'a [KinematicMotion],
+    /// The joints to solve, in the order they are solved in; their body
+    /// slots are filled in and their impulses written.
+    pub joints: &'a mut [crate::joint::Sim],
     /// Receives the pose change of each active body.
     pub deltas: &'a mut [BodyDelta],
     /// Step parameters.
@@ -223,6 +226,8 @@ pub struct Solver {
     island_plan: IslandPlan,
     /// Whether the current solve uses independent island jobs.
     independent_islands: bool,
+    /// How many joints the current solve holds.
+    joint_count: usize,
     /// Receiver of the solver zones, if any.
     hook: Option<Arc<dyn Hook>>,
 }
@@ -248,7 +253,7 @@ impl Solver {
         self.timings.prepare_ms = elapsed_ms(mark);
         mark = Instant::now();
         self.zone_begin(profile::ZONE_SOLVE_CONTACTS);
-        self.run_stages(inputs.pool, &context);
+        self.run_stages(inputs.pool, &context, inputs.joints);
         self.zone_end();
         self.timings.iterate_ms = elapsed_ms(mark);
         mark = Instant::now();
@@ -434,6 +439,17 @@ impl Solver {
             inputs.static_motions,
             inputs.pool,
         );
+        for position in 0..inputs.joints.len() {
+            let joint = inputs.joints[position];
+            let body_b = if joint.b_static {
+                self.read_only_static(inputs.static_motions, joint.source_b)
+            } else {
+                joint.source_b
+            };
+            inputs.joints[position].body_a = joint.active_a;
+            inputs.joints[position].body_b = body_b;
+        }
+        self.joint_count = inputs.joints.len();
         self.scalars
             .resize(self.entries.len(), ScalarConstraint::default());
         let pool = self.pool_for_size(inputs.pool);
@@ -448,7 +464,8 @@ impl Solver {
                 *slot = prepare_constraint(entry, contact, states, props, context);
             }
         });
-        self.independent_islands = pool.is_some()
+        self.independent_islands = inputs.joints.is_empty()
+            && pool.is_some()
             && self.width != LaneWidth::Scalar
             && IslandPlan::may_fit(inputs.largest_island)
             && self.island_plan.build(
@@ -496,6 +513,7 @@ impl Solver {
             substeps: context.substeps,
             bodies: self.writable_count as usize,
             overflow: self.color_range(graph::OVERFLOW_COLOR),
+            joints: self.joint_count,
             item_start: &self.item_start,
             width: self.width,
         };
@@ -505,7 +523,12 @@ impl Solver {
 
     /// Runs the stage plan: every substep and then restitution, on the pool
     /// when the solve is large and on the calling thread otherwise.
-    fn run_stages(&mut self, pool: Option<&Pool>, context: &Context) {
+    fn run_stages(
+        &mut self,
+        pool: Option<&Pool>,
+        context: &Context,
+        joints: &mut [crate::joint::Sim],
+    ) {
         let pool = self.pool_for_size(pool);
         let states = unsafe { BodyStates::new(&mut self.states, self.writable_count) };
         if self.independent_islands {
@@ -520,7 +543,7 @@ impl Solver {
             wide4: &mut self.wide4,
             wide8: &mut self.wide8,
         };
-        let data = StageBlocks::new(states, &mut self.props, constraints, context);
+        let data = StageBlocks::new(states, &mut self.props, constraints, joints, context);
         match pool {
             Some(pool) => run_stages_parallel(pool, &self.stages, &self.progress, &data),
             None => run_stages_serial(&self.stages, &data),

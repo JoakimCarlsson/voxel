@@ -133,10 +133,11 @@ impl world::World {
         }
     }
 
-    /// Lists the awake bodies as the solver's active bodies, solves every
-    /// touching contact, writes the solved velocities and poses back and
-    /// clears the forces applied for the step. The bodies are read and
-    /// written in blocks, on the pool when there are at least two of them.
+    /// Lists the awake bodies as the solver's active bodies, prepares the
+    /// joints between them, solves every joint and touching contact, writes
+    /// the solved velocities and poses back and clears the forces applied
+    /// for the step. The bodies are read and written in blocks, on the pool
+    /// when there are at least two of them.
     ///
     /// Sound because the active slots are distinct, so no two blocks reach
     /// the same input, slot index or body.
@@ -164,6 +165,8 @@ impl world::World {
                 }
             });
         }
+        let mut joints = std::mem::take(&mut self.joint_sims);
+        self.prepare_joints(&mut joints, time.h);
         let largest_island = self
             .awake_islands
             .iter()
@@ -181,6 +184,7 @@ impl world::World {
             body_local: &self.body_local,
             bodies: &self.body_inputs,
             static_motions: &self.static_motions,
+            joints: &mut joints,
             deltas: &mut self.deltas,
             context,
             pool,
@@ -206,6 +210,8 @@ impl world::World {
                 }
             }
         });
+        self.store_joints(&joints);
+        self.joint_sims = joints;
         for index in 0..self.active_slots.len() {
             self.mark_changed(self.active_slots[index]);
         }

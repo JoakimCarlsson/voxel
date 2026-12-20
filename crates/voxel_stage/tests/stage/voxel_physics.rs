@@ -275,9 +275,10 @@ fn small_fragments_are_debris() {
 }
 
 /// Drops a heavy ball on a static block whose top four layers are a roof over
-/// a hollow, joined to nothing but the sides of the grid, and returns how many
-/// bodies destruction made and the most cells any dynamic body other than the
-/// ball held while the roof was hit.
+/// a hollow, joined to nothing but the sides of the grid, slowly enough that
+/// its energy crushes a small part of the roof, and returns how many bodies
+/// destruction made and the most cells any dynamic body other than the ball
+/// held while the roof was hit.
 fn hit_undercut_roof(anchor_sides: bool) -> (u32, usize) {
     let mut stage = Stage::new();
     let dims = Dims {
@@ -327,7 +328,7 @@ fn hit_undercut_roof(anchor_sides: bool) -> (u32, usize) {
     stage
         .physics_mut()
         .rigid_body_mut(ball_rigid)
-        .set_linear_velocity(Vec3::new(0.0, -22.0, 0.0));
+        .set_linear_velocity(Vec3::new(0.0, -6.0, 0.0));
     let mut created = 0;
     let mut largest = 0;
     for _ in 0..60 {
@@ -355,7 +356,7 @@ fn hit_undercut_roof(anchor_sides: bool) -> (u32, usize) {
 fn an_undercut_roof_falls_without_side_anchors() {
     let (created, largest) = hit_undercut_roof(false);
     assert!(created > 0, "the roof broke");
-    assert!(largest >= 900, "the roof fell as {largest} cells");
+    assert!(largest >= 500, "the roof fell as {largest} cells");
 }
 
 /// The same roof stays in place when the body is held at its sides: only the
@@ -706,4 +707,375 @@ fn a_body_landing_in_water_makes_waves() {
         largest > 0.03,
         "the surface two metres away moved {largest}"
     );
+}
+
+/// A floor that never breaks, with its top at height zero.
+fn hard_floor(stage: &mut Stage) {
+    filled_body(
+        stage,
+        Dims {
+            x: 100,
+            y: 4,
+            z: 100,
+        },
+        BodyKind::Static,
+        -1,
+        Vec3::new(-5.0, -0.4, -5.0),
+        MaterialType::Unbreakable,
+    );
+}
+
+/// Drops a concrete column of 10 by 40 by 10 cells onto a floor that never
+/// breaks from a height in metres and returns how many voxels failed by half
+/// a second after it would have landed.
+fn voxels_a_dropped_column_loses(height: f32) -> u32 {
+    let mut stage = Stage::new();
+    hard_floor(&mut stage);
+    filled_body(
+        &mut stage,
+        Dims {
+            x: 10,
+            y: 40,
+            z: 10,
+        },
+        BodyKind::Dynamic,
+        -1,
+        Vec3::new(0.0, height, 0.0),
+        MaterialType::Concrete,
+    );
+    let steps = ((2.0 * height / 9.81).sqrt() * 60.0) as u32 + 30;
+    let mut failed = 0;
+    for _ in 0..steps {
+        run(&mut stage, 1);
+        failed += stage.destruction_stats().failed_voxels;
+    }
+    failed
+}
+
+/// The energy of a landing crushes what lands: a column that falls far loses
+/// several times the voxels of one that falls a little, and neither is
+/// destroyed whole.
+#[test]
+fn a_longer_fall_crushes_more_of_what_lands() {
+    let short = voxels_a_dropped_column_loses(1.5);
+    let long = voxels_a_dropped_column_loses(12.0);
+    assert!(long >= 400, "a fall of twelve metres crushed {long}");
+    assert!(long > 3 * short, "{long} against {short}");
+    assert!(long < 2000, "most of the column is left: {long}");
+}
+
+/// A body that is set down and rests crushes nothing.
+#[test]
+fn resting_crushes_nothing() {
+    let mut stage = Stage::new();
+    hard_floor(&mut stage);
+    filled_body(
+        &mut stage,
+        Dims {
+            x: 20,
+            y: 20,
+            z: 20,
+        },
+        BodyKind::Dynamic,
+        -1,
+        Vec3::new(0.0, 0.05, 0.0),
+        MaterialType::Plaster,
+    );
+    for _ in 0..300 {
+        run(&mut stage, 1);
+        assert_eq!(stage.destruction_stats().failed_voxels, 0);
+    }
+}
+
+/// Both bodies of a collision are crushed, the weaker material the most:
+/// concrete that lands on a wooden floor crushes into it and loses little.
+#[test]
+fn the_weaker_body_is_crushed_the_most() {
+    let mut stage = Stage::new();
+    let floor = filled_body(
+        &mut stage,
+        Dims { x: 40, y: 6, z: 40 },
+        BodyKind::Static,
+        0,
+        Vec3::new(-2.0, 0.0, -2.0),
+        MaterialType::Wood,
+    );
+    let block = filled_body(
+        &mut stage,
+        Dims {
+            x: 14,
+            y: 14,
+            z: 14,
+        },
+        BodyKind::Dynamic,
+        -1,
+        Vec3::new(-0.7, 6.0, -0.7),
+        MaterialType::Concrete,
+    );
+    let solid = |stage: &Stage, body: Handle| {
+        stage
+            .voxel_body(body)
+            .and_then(|body| stage.voxel_grid(body.grid))
+            .map_or(0, |grid| {
+                grid.cells().iter().filter(|cell| **cell != 0).count()
+            })
+    };
+    let (wood, concrete) = (solid(&stage, floor), solid(&stage, block));
+    run(&mut stage, 90);
+    let wood_lost = wood - solid(&stage, floor);
+    let concrete_lost = concrete - solid(&stage, block);
+    assert!(wood_lost >= 50, "the floor lost {wood_lost}");
+    assert!(
+        wood_lost > 4 * concrete_lost,
+        "{wood_lost} of wood against {concrete_lost} of concrete"
+    );
+    assert!(
+        concrete_lost < concrete / 2,
+        "the block lost {concrete_lost}"
+    );
+}
+
+/// A heavy block that lands on a thin floor has weight behind it: the floor
+/// gives way under it, a hole about the size of the block and no wider, and
+/// the block goes on through with the speed it has left instead of coming
+/// to rest on what it broke.
+#[test]
+fn a_heavy_block_goes_through_a_thin_floor() {
+    let mut stage = Stage::new();
+    hard_floor(&mut stage);
+    let dims = Dims { x: 50, y: 3, z: 50 };
+    let floor = stage
+        .create_voxel_body_at(
+            VoxelBodyConfig {
+                dims,
+                kind: BodyKind::Static,
+                anchor_below: -1,
+                anchor_sides: true,
+            },
+            Transform::new(Basis::IDENTITY, Vec3::new(-2.5, 4.0, -2.5)),
+        )
+        .expect("the floor is created");
+    let grid = stage.voxel_body(floor).expect("the floor is live").grid;
+    stage
+        .voxel_grid_mut(grid)
+        .expect("the grid is live")
+        .fill(
+            CellBox {
+                min: Coord { x: 0, y: 0, z: 0 },
+                max: Coord {
+                    x: dims.x - 1,
+                    y: dims.y - 1,
+                    z: dims.z - 1,
+                },
+            },
+            material_band_first(MaterialType::Wood),
+        )
+        .expect("the cells are filled");
+    let block = filled_body(
+        &mut stage,
+        Dims {
+            x: 14,
+            y: 14,
+            z: 14,
+        },
+        BodyKind::Dynamic,
+        -1,
+        Vec3::new(-0.7, 9.0, -0.7),
+        MaterialType::Concrete,
+    );
+    let whole = 50 * 3 * 50;
+    let mut lowest = f32::MAX;
+    let mut fastest_below = 0.0_f32;
+    for _ in 0..110 {
+        run(&mut stage, 1);
+        let Some(rigid) = stage
+            .voxel_body_rigid_body(block)
+            .map(|rigid| RigidHandle::new(rigid.index, rigid.generation))
+        else {
+            break;
+        };
+        let body = stage.physics().rigid_body(rigid);
+        lowest = lowest.min(body.position().y);
+        if body.position().y < 4.0 {
+            fastest_below = fastest_below.max(-body.linear_velocity().y);
+        }
+    }
+    let left = stage
+        .voxel_grid(grid)
+        .expect("the floor is live")
+        .cells()
+        .iter()
+        .filter(|cell| **cell != 0)
+        .count();
+    assert!(lowest < 3.0, "the block got down to {lowest}");
+    assert!(fastest_below > 3.0, "it went on at {fastest_below}");
+    assert!(left < whole - 150, "the floor kept {left}");
+    assert!(left > whole / 2, "the floor kept {left}");
+}
+
+/// Where the nine legs of the table of [`table`] stand, in cells.
+const LEGS: [u32; 3] = [0, 20, 40];
+
+/// A table that stands on the ground: a concrete top of 4.8 m a side and
+/// 0.8 m thick on nine plaster legs 0.8 m thick and 3.2 m tall, held where
+/// the legs stand. Returns the body.
+fn table(stage: &mut Stage) -> Handle {
+    table_on(stage, MaterialType::Plaster)
+}
+
+/// The table of [`table`] with legs of a material.
+fn table_on(stage: &mut Stage, legs: MaterialType) -> Handle {
+    let dims = Dims {
+        x: 48,
+        y: 40,
+        z: 48,
+    };
+    let body = stage
+        .create_voxel_body_at(
+            VoxelBodyConfig {
+                dims,
+                kind: BodyKind::Static,
+                anchor_below: 0,
+                anchor_sides: false,
+            },
+            Transform::new(Basis::IDENTITY, Vec3::ZERO),
+        )
+        .expect("the body is created");
+    let handle = stage.voxel_body(body).expect("the body is live").grid;
+    let grid = stage.voxel_grid_mut(handle).expect("the grid is live");
+    let mut fill = |min: [u32; 3], max: [u32; 3], material: MaterialType| {
+        grid.fill(
+            CellBox {
+                min: Coord {
+                    x: min[0],
+                    y: min[1],
+                    z: min[2],
+                },
+                max: Coord {
+                    x: max[0],
+                    y: max[1],
+                    z: max[2],
+                },
+            },
+            material_band_first(material),
+        )
+        .expect("the cells are filled");
+    };
+    fill([0, 32, 0], [47, 39, 47], MaterialType::Concrete);
+    for x in LEGS {
+        for z in LEGS {
+            fill([x, 0, z], [x + 7, 31, z + 7], legs);
+        }
+    }
+    body
+}
+
+/// Carves the middle out of the legs of a table as that of [`table`], with
+/// legs of foliage, that `gone` picks by where they stand, steps the stage
+/// for three seconds and returns how many voxels failed after the holes were
+/// carved and the most voxels a dynamic body held at any step.
+fn table_without_legs(gone: impl Fn(u32, u32) -> bool) -> (u32, usize) {
+    let mut stage = Stage::new();
+    hard_floor(&mut stage);
+    table_on(&mut stage, MaterialType::Foliage);
+    run(&mut stage, 2);
+    for x in LEGS {
+        for z in LEGS {
+            if gone(x, z) {
+                let at = |cell: u32| (cell as f32 + 4.0) * 0.1;
+                stage.make_hole(Vec3::new(at(x), 1.6, at(z)), 0.7, 0.7, 0.7);
+            }
+        }
+    }
+    run(&mut stage, 5);
+    let mut failed = 0;
+    let mut largest = 0;
+    for _ in 0..180 {
+        run(&mut stage, 1);
+        failed += stage.destruction_stats().failed_voxels;
+        let moving = stage
+            .voxel_bodies()
+            .iter()
+            .filter(|body| stage.voxel_body_kind(**body) == Some(BodyKind::Dynamic))
+            .filter_map(|body| stage.voxel_body_grid(*body))
+            .filter_map(|handle| stage.voxel_grid(handle))
+            .map(|grid| grid.cells().iter().filter(|cell| **cell != 0).count())
+            .max()
+            .unwrap_or(0);
+        largest = largest.max(moving);
+    }
+    (failed, largest)
+}
+
+/// A structure carries its load: a table that keeps one of its nine weak
+/// legs is more than the leg can bear, so the top comes away from it and
+/// comes down, though it was joined to the ground all the while.
+#[test]
+fn a_table_comes_down_when_most_of_its_legs_are_gone() {
+    let (failed, largest) = table_without_legs(|x, z| (x, z) != (20, 20));
+    assert!(failed > 0, "the top broke off the leg that was left");
+    assert!(
+        largest >= 48 * 48 * 8 / 2,
+        "the top came down as {largest} voxels"
+    );
+}
+
+/// A structure that has lost a little stands: with two of its nine legs gone
+/// the table breaks nowhere else and nothing comes loose.
+#[test]
+fn a_table_stands_when_few_of_its_legs_are_gone() {
+    let (failed, largest) = table_without_legs(|x, z| (x, z) == (40, 40) || (x, z) == (0, 20));
+    assert_eq!(failed, 0, "nothing else broke");
+    assert!(
+        largest < 8 * 8 * 32,
+        "only what the holes cut loose fell: {largest} voxels"
+    );
+}
+
+/// Sets a block of 4 m a side, of `layers` voxels of a material, down on the
+/// table of [`table`], which is watched for a nick in one leg, and returns
+/// how many voxels of the table are still held in place eight seconds
+/// later.
+fn table_left_under_a_block(layers: u32, material: MaterialType) -> usize {
+    let mut stage = Stage::new();
+    hard_floor(&mut stage);
+    table(&mut stage);
+    run(&mut stage, 2);
+    stage.make_hole(Vec3::new(4.8, 1.6, 4.8), 0.3, 0.3, 0.3);
+    run(&mut stage, 60);
+    filled_body(
+        &mut stage,
+        Dims {
+            x: 40,
+            y: layers,
+            z: 40,
+        },
+        BodyKind::Dynamic,
+        -1,
+        Vec3::new(0.4, 4.02, 0.4),
+        material,
+    );
+    run(&mut stage, 480);
+    stage
+        .voxel_bodies()
+        .iter()
+        .filter(|body| stage.voxel_body_kind(**body) == Some(BodyKind::Static))
+        .filter_map(|body| stage.voxel_body_grid(*body))
+        .filter_map(|handle| stage.voxel_grid(handle))
+        .filter(|grid| grid.dims().x < 100)
+        .map(|grid| grid.cells().iter().filter(|cell| **cell != 0).count())
+        .sum()
+}
+
+/// What rests on a structure loads it: a table bears a concrete slab of
+/// thirty tonnes that is set down on it, and gives way under a block of
+/// metal of sixteen hundred, though nothing struck it: the top and most of
+/// the legs are no longer held.
+#[test]
+fn a_table_gives_way_under_what_is_set_on_it() {
+    let whole = 48 * 48 * 8 + 9 * 8 * 8 * 32;
+    let light = table_left_under_a_block(8, MaterialType::Concrete);
+    assert!(light > whole * 9 / 10, "the table kept {light} of {whole}");
+    let heavy = table_left_under_a_block(128, MaterialType::HeavyMetal);
+    assert!(heavy < whole * 2 / 3, "the table kept {heavy} of {whole}");
 }

@@ -1,13 +1,16 @@
 //! What a step does to the cells of a grid before any of them is taken out:
-//! the stress impacts leave, and the cells holes carve.
+//! the stress impacts leave, the cells holes carve and the cells the energy
+//! of a collision crushes.
 //!
-//! Both break a ragged ball out of the grid rather than a smooth one: the
-//! distance of a cell from the middle is warped by a fixed wobble of its
-//! direction and its place, so an edge looks rough and is the same every
+//! Stress and holes break a ragged ball out of the grid rather than a smooth
+//! one: the distance of a cell from the middle is warped by a fixed wobble of
+//! its direction and its place, so an edge looks rough and is the same every
 //! time. The cells within [`RIM_METERS`] of the edge are pulverised, and only
-//! what lies deeper comes away as debris.
+//! what lies deeper comes away as debris. What a crush takes comes away as
+//! debris, which the fracture cracks into rubble.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 
 use voxel_math::{Transform, Vec3, select_max, select_min};
 
@@ -15,6 +18,7 @@ use crate::bands::{material_hardness, material_type};
 use crate::fracture::CellBits;
 use crate::grid::{Coord, Grid, VOXEL_SIZE_METERS};
 use crate::spread::{Alone, Spread, gather};
+use crate::structure::Severance;
 
 /// Metres from the edge of what breaks within which a cell is pulverised
 /// instead of coming away as debris.
@@ -25,6 +29,49 @@ pub const MAXIMUM_HOLE_RADIUS: f32 = 5.0;
 
 /// The most the wobble stretches a distance by, as a share of it.
 const WOBBLE: f32 = 0.2 / 0.75;
+
+/// The furthest a crush eats from where the bodies touched, in metres.
+pub const MAXIMUM_CRUSH_REACH: f32 = 6.0;
+
+/// How much a distance across the way the bodies closed counts for a crush,
+/// as a share of the same distance along it: a crush eats four times as wide
+/// as deep, so the touching points of a face crush a layer off it.
+const CRUSH_FLATTENING: f32 = 0.25;
+
+/// Cells from where the bodies touched within which a crush starts: further
+/// out it takes only cells that touch a cell already taken.
+const CRUSH_SEED_CELLS: f32 = 1.5;
+
+/// Joules of what a crush could not spend that the next crush of the grid
+/// may spend, a few cells' worth: the rest is lost.
+const CRUSH_SPARE_JOULES: f32 = 8000.0;
+
+/// Metres around the box of the other body a crush still takes cells in the
+/// way of, at the middle of what the grain of the edge adds and takes.
+const CRUSH_MARGIN: f32 = 0.25;
+
+/// Metres the grain of the edge of a crush moves it by, either way.
+const CRUSH_GRAIN: f32 = 0.12;
+
+/// Metres along the way the bodies closed, from where they touched, that a
+/// crush against a body eats into: what a body breaks through at once. What
+/// lies deeper is struck when the body, given its speed back, gets there.
+const CRUSH_PUNCH: f32 = 0.6;
+
+/// Metres in from the edge of the way of the other body within which what a
+/// crush takes is pulverised: the rubble of what a body breaks through has
+/// room to fall and does not wedge in the hole it came out of.
+const CRUSH_RIM: f32 = 0.2;
+
+/// The share of the strength of a material times the volume of a cell that
+/// crushing the cell costs: what gives way under a blow does so well before
+/// all of it has been stressed to failure.
+const CRUSH_COST: f32 = 0.4;
+
+/// How much wider than the ball that fits inside the box of the other body,
+/// grown by the margin, its way is: between that ball and the box itself,
+/// so a boulder breaks a round hole and a slab loses only its corners.
+const CRUSH_ROUNDING: f32 = 1.15;
 
 /// How an impact spreads over a grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +114,108 @@ impl Hole {
         let hard = self.hard_radius.clamp(0.0, medium);
         [soft, medium, hard]
     }
+}
+
+/// The energy a collision lost at one touching point, spent crushing the
+/// cells of one of the two grids: from where they touched inwards along the
+/// way the bodies closed, until it is used up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crush {
+    /// Where the bodies touched, in world space.
+    pub point: Vec3,
+    /// The unit direction into the grid along which the bodies closed, in
+    /// world space.
+    pub direction: Vec3,
+    /// The energy to spend, in joules. A cell takes two fifths of the
+    /// strength of its material times its volume.
+    pub energy: f32,
+    /// The box of the other body: its pose and its size in metres along its
+    /// axes from its origin. Only the cells in the way of the box, were it
+    /// to move on along the direction, are crushed; none bounds nothing.
+    pub against: Option<(Transform, Vec3)>,
+}
+
+/// A crush in the frame of the grid it is taken out of.
+struct Press {
+    /// Where the bodies touched, in metres.
+    local: Vec3,
+    /// The unit direction along which the bodies closed.
+    along: Vec3,
+    /// The way of the other body, when its box is known.
+    way: Option<Way>,
+}
+
+/// The box of the other body of a crush, to tell the cells in its way.
+struct Way {
+    /// Takes a point of the frame of the grid to the frame of the box.
+    into: Transform,
+    /// The direction along which the bodies closed, in the frame of the box.
+    along: Vec3,
+    /// The size of the box in metres, from its origin.
+    size: Vec3,
+}
+
+impl Way {
+    /// Whether the line through `center`, a point of the frame of the grid,
+    /// along the way the bodies closed passes through the rounded box: the
+    /// ball that fits in the box grown by `margin` metres, stretched like
+    /// the box and [`CRUSH_ROUNDING`] times as wide, with the ragged edge of
+    /// everything that breaks.
+    fn holds(&self, center: Vec3, margin: f32) -> bool {
+        let half = self.size * 0.5;
+        let from = self.into.transform_point(center) - half;
+        let reach = [half.x, half.y, half.z].map(|axis| (axis + margin) * CRUSH_ROUNDING);
+        if reach.iter().any(|axis| *axis <= 0.0) {
+            return false;
+        }
+        let scaled = |vector: Vec3| {
+            Vec3::new(
+                vector.x / reach[0],
+                vector.y / reach[1],
+                vector.z / reach[2],
+            )
+        };
+        let (from, along) = (scaled(from), scaled(self.along));
+        let length = along.dot(along);
+        if length <= 0.0 {
+            return false;
+        }
+        let across = from - along * (from.dot(along) / length);
+        let cells = 2.0 / VOXEL_SIZE_METERS;
+        ragged_distance(across * cells) <= cells * VOXEL_SIZE_METERS
+    }
+}
+
+impl Press {
+    /// What becomes of a cell the crush takes: debris, or dust within
+    /// [`CRUSH_RIM`] of the edge of the way of the other body.
+    fn leaves(&self, coord: Coord) -> Carved {
+        let inside = self
+            .way
+            .as_ref()
+            .is_none_or(|way| way.holds(center_of(coord), CRUSH_MARGIN - CRUSH_GRAIN - CRUSH_RIM));
+        if inside { Carved::Debris } else { Carved::Dust }
+    }
+}
+
+/// The middle of a cell in the frame of its grid, in metres.
+fn center_of(coord: Coord) -> Vec3 {
+    Vec3::new(
+        (coord.x as f32 + 0.5) * VOXEL_SIZE_METERS,
+        (coord.y as f32 + 0.5) * VOXEL_SIZE_METERS,
+        (coord.z as f32 + 0.5) * VOXEL_SIZE_METERS,
+    )
+}
+
+/// What the crushes of a step came to in one grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Crushed {
+    /// Joules the collisions offered the grid.
+    pub offered: f32,
+    /// Joules of them that found nothing left to break: every cell the
+    /// crush could reach was taken, with energy to spare. What struck the
+    /// grid there has gone through it.
+    pub passed: f32,
 }
 
 /// What a hole did to a cell.
@@ -118,12 +267,17 @@ struct Impact {
 /// grid is and however far apart the impacts land.
 #[derive(Clone, Debug)]
 pub struct Damage {
-    /// The cells the holes removed, by key, with what became of each: hole
-    /// after hole, the cells of one hole in grid order. A cell is listed
-    /// once, as the first hole that reached it has it.
+    /// The cells the holes and crushes removed, by key, with what became of
+    /// each: hole after hole, the cells of one hole in grid order. A cell is
+    /// listed once, as the first hole that reached it has it.
     carved: Vec<(u32, Carved)>,
-    /// How many holes listed cells.
+    /// How many holes and crushes listed cells.
     holes: u32,
+    /// Joules the crushes so far could not spend, each less than their next
+    /// cell took, which the next crush of the grid spends with its own.
+    spare_energy: f32,
+    /// What the crushes came to so far.
+    crushed: Crushed,
     /// The impacts.
     impacts: Vec<Impact>,
     /// The sum of the peaks of the impacts, which the stress of no cell
@@ -133,6 +287,9 @@ pub struct Damage {
     /// listed once, as the first hole has it: the thousands of holes of a
     /// blast overlap, and each would otherwise list the cells again.
     taken: CellBits,
+    /// What structures gave way at, yet to be turned into cells by
+    /// [`Damage::sever`].
+    severances: Vec<Severance>,
 }
 
 /// The key of a cell: its coordinates packed so that keys are in grid order,
@@ -465,7 +622,10 @@ impl Damage {
             holes: 0,
             impacts: Vec::new(),
             peak: 0.0,
+            spare_energy: 0.0,
+            crushed: Crushed::default(),
             taken: CellBits::new(grid.dims().volume()),
+            severances: Vec::new(),
         }
     }
 
@@ -688,6 +848,248 @@ impl Damage {
             }
         }
     }
+
+    /// Keeps what a structure gave way at, to be severed in the grid by
+    /// [`Damage::sever`] before the fracture of the field is found.
+    pub fn add_severance(&mut self, severance: Severance) {
+        self.severances.push(severance);
+        self.holes += 2;
+    }
+
+    /// Severs what was kept with [`Damage::add_severance`]: the voxels of
+    /// `grid` that [`Severance::cells`] names, and that no hole or crush
+    /// took, are pulverised. Finding them takes going through the blocks
+    /// the breaks run through, as jobs of `spread`, so this is called where
+    /// the fracture is found and not where the structure gave way.
+    pub fn sever(&mut self, grid: &Grid, spread: &dyn Spread) {
+        let mut parted = Vec::new();
+        for severance in std::mem::take(&mut self.severances) {
+            severance.cells_on(grid, spread, &mut parted);
+        }
+        for coord in parted {
+            if !grid.contains(coord) {
+                continue;
+            }
+            let index = grid.index_of(coord);
+            if grid.cells().get(index).is_some_and(|&id| id != 0) && !self.taken.holds(index) {
+                self.taken.set(index);
+                self.carved.push((key(coord), Carved::Dust));
+            }
+        }
+    }
+
+    /// What the crushes added so far came to.
+    pub const fn crushed(&self) -> Crushed {
+        self.crushed
+    }
+
+    /// Crushes the cells the energy of a collision pays for.
+    ///
+    /// `body` is the pose of the body that owns the grid. The crush starts
+    /// at the cells within [`CRUSH_SEED_CELLS`] of where the bodies touched,
+    /// and at those about as near that touch a cell a hole or a crush of the
+    /// step took, and spreads from cell to touching cell, always to the cell
+    /// of the least ragged distance from the point. Of that distance the
+    /// part across the way the bodies closed counts by
+    /// [`CRUSH_FLATTENING`], so what goes is a rough layer that is wider than
+    /// deep, and a crush never leaps a gap. Only cells in the way of the box
+    /// of the other body, and within [`CRUSH_PUNCH`] of the point along it,
+    /// are taken, when the crush names it, the edge of the way moved by a
+    /// grain of [`CRUSH_GRAIN`], and none whose ragged distance from the
+    /// point is beyond [`MAXIMUM_CRUSH_REACH`].
+    ///
+    /// A cell costs [`CRUSH_COST`] of the strength of its material times its volume and comes
+    /// away as debris, or as dust within [`CRUSH_RIM`] of the edge of the way
+    /// of the other body. A cell of infinite strength is never taken, and neither
+    /// is one that costs more than is left, nor does the crush spread
+    /// through either. Of what a crush cannot spend the next crush of the
+    /// grid spends up to [`CRUSH_SPARE_JOULES`]; a crush that took cells, or
+    /// started where an earlier one of the step had, and ran out of cells it
+    /// could reach, none of them too dear, has what is left counted as
+    /// passed in [`Damage::crushed`] instead.
+    pub fn add_crush(&mut self, grid: &Grid, body: &Transform, crush: &Crush) {
+        let size = VOXEL_SIZE_METERS;
+        let cheapest = grid.weakest_strength() * (size * size * size) * CRUSH_COST;
+        let offered = select_max(crush.energy, 0.0);
+        let budget = self.spare_energy + offered;
+        if !cheapest.is_finite() || !budget.is_finite() {
+            return;
+        }
+        self.crushed.offered += offered;
+        self.spare_energy = select_min(budget, CRUSH_SPARE_JOULES);
+        if cheapest <= 0.0 || budget < cheapest {
+            return;
+        }
+        let inverse = body.inverse_orthonormal();
+        let along = inverse.basis.apply(crush.direction);
+        let press = Press {
+            local: inverse.transform_point(crush.point),
+            along,
+            way: crush.against.map(|(pose, size)| {
+                let into = pose.inverse_orthonormal().compose(body);
+                Way {
+                    into,
+                    along: into.basis.apply(along),
+                    size,
+                }
+            }),
+        };
+        let dims = grid.dims();
+        let mut queued = CellBits::new(dims.volume());
+        let mut front: BinaryHeap<Reverse<(u32, u32)>> = BinaryHeap::new();
+        let seed = CRUSH_SEED_CELLS * size;
+        let around = seed / CRUSH_FLATTENING + size;
+        let (min_x, max_x) = span(press.local.x, around, dims.x);
+        let (min_y, max_y) = span(press.local.y, around, dims.y);
+        let (min_z, max_z) = span(press.local.z, around, dims.z);
+        let mut cleared = false;
+        for z in min_z..=max_z {
+            for y in min_y..=max_y {
+                for x in min_x..=max_x {
+                    let coord = Coord {
+                        x: x as u32,
+                        y: y as u32,
+                        z: z as u32,
+                    };
+                    let empty = grid
+                        .cells()
+                        .get(grid.index_of(coord))
+                        .is_none_or(|id| *id == 0);
+                    if empty {
+                        continue;
+                    }
+                    cleared |= self.taken.holds(grid.index_of(coord));
+                    let within = if self.beside_taken(grid, coord) {
+                        f32::INFINITY
+                    } else {
+                        seed
+                    };
+                    if let Some((distance, _)) = self.pressed(grid, &press, coord, within) {
+                        queued.set(grid.index_of(coord));
+                        front.push(Reverse((distance.to_bits(), key(coord))));
+                    }
+                }
+            }
+        }
+        let mut left = budget;
+        let mut blocked = false;
+        let mut found: Vec<(u32, Carved)> = Vec::new();
+        while let Some(Reverse((_, next))) = front.pop() {
+            if left < cheapest {
+                blocked = true;
+                break;
+            }
+            let coord = cell(next);
+            let Some((_, cost)) = self.pressed(grid, &press, coord, f32::INFINITY) else {
+                continue;
+            };
+            if cost > left {
+                blocked = true;
+                continue;
+            }
+            left -= cost;
+            self.taken.set(grid.index_of(coord));
+            found.push((next, press.leaves(coord)));
+            for beside in beside(dims, coord) {
+                let index = grid.index_of(beside);
+                if queued.holds(index) {
+                    continue;
+                }
+                if let Some((distance, _)) = self.pressed(grid, &press, beside, f32::INFINITY) {
+                    queued.set(index);
+                    front.push(Reverse((distance.to_bits(), key(beside))));
+                }
+            }
+        }
+        if blocked || (found.is_empty() && !cleared) {
+            self.spare_energy = select_min(left, CRUSH_SPARE_JOULES);
+        } else {
+            self.spare_energy = 0.0;
+            self.crushed.passed += select_min(left, offered);
+        }
+        if found.is_empty() {
+            return;
+        }
+        found.sort_unstable_by_key(|&(key, _)| key);
+        self.carved.extend(found);
+        self.holes += 1;
+    }
+
+    /// The ragged distance of a cell from where the bodies of a crush
+    /// touched, in metres, the part across the way they closed counted by
+    /// [`CRUSH_FLATTENING`], and what the cell costs in joules; none for a
+    /// cell the crush cannot take: an empty one, one a hole or a crush took,
+    /// one of infinite strength, one out of the way of the other body, one
+    /// whose ragged distance from the point, uncounted, is beyond
+    /// [`MAXIMUM_CRUSH_REACH`] and one whose counted one is beyond `within`.
+    fn pressed(&self, grid: &Grid, press: &Press, coord: Coord, within: f32) -> Option<(f32, f32)> {
+        let size = VOXEL_SIZE_METERS;
+        let index = grid.index_of(coord);
+        let material = grid.cells().get(index).copied().filter(|&id| id != 0)?;
+        if self.taken.holds(index) {
+            return None;
+        }
+        let cost =
+            grid.palette().get(usize::from(material))?.strength * (size * size * size) * CRUSH_COST;
+        if !cost.is_finite() {
+            return None;
+        }
+        let center = center_of(coord);
+        let offset = (center - press.local) / size;
+        let far = offset.length() * size;
+        if far > MAXIMUM_CRUSH_REACH * (1.0 + WOBBLE) + 0.05
+            || (far > MAXIMUM_CRUSH_REACH / (1.0 + WOBBLE) - 0.05
+                && ragged_distance(offset) > MAXIMUM_CRUSH_REACH)
+        {
+            return None;
+        }
+        let depth = offset.dot(press.along);
+        if let Some(way) = &press.way {
+            let grain = wave(
+                (center.x * 6.5 + center.y * 8.1 + center.z * 14.9) * PER_TURN
+                    + wave((center.x + center.z) * 0.35) * 0.5,
+            );
+            if (depth * size).abs() > CRUSH_PUNCH + CRUSH_GRAIN * grain
+                || !way.holds(center, CRUSH_MARGIN + CRUSH_GRAIN * grain)
+            {
+                return None;
+            }
+        }
+        let across = offset - press.along * depth;
+        let flat = press.along * depth + across * CRUSH_FLATTENING;
+        let nearest = (flat.length() * size - 0.015) / (1.0 + WOBBLE);
+        if nearest > within {
+            return None;
+        }
+        let distance = ragged_distance(flat);
+        (distance <= within).then_some((distance, cost))
+    }
+
+    /// Whether a cell shares a face with a cell a hole or a crush took.
+    fn beside_taken(&self, grid: &Grid, coord: Coord) -> bool {
+        beside(grid.dims(), coord).any(|beside| self.taken.holds(grid.index_of(beside)))
+    }
+}
+
+/// The cells of a grid of `dims` that share a face with a cell.
+fn beside(dims: crate::grid::Dims, coord: Coord) -> impl Iterator<Item = Coord> {
+    let at = [coord.x, coord.y, coord.z];
+    let ends = [dims.x, dims.y, dims.z];
+    (0..3).flat_map(move |axis| {
+        [-1_i64, 1].into_iter().filter_map(move |step| {
+            let moved = u32::try_from(i64::from(at[axis]) + step).ok()?;
+            if moved >= ends[axis] {
+                return None;
+            }
+            let mut beside = at;
+            beside[axis] = moved;
+            Some(Coord {
+                x: beside[0],
+                y: beside[1],
+                z: beside[2],
+            })
+        })
+    })
 }
 
 /// Cells a hole reaches from which its layers are looked through as
@@ -908,6 +1310,168 @@ mod tests {
         let marked = damage.marked(&grid);
         assert!(!marked.is_empty());
         assert!(marked.iter().all(|(_, mark)| mark.carved == Carved::Dust));
+    }
+
+    /// A crush breaks off the cells its energy pays for and no more, nearest
+    /// where the bodies touched and wider than deep.
+    #[test]
+    fn a_crush_spends_its_energy_from_the_contact_inwards() {
+        let grid = layered();
+        let mut damage = Damage::new(&grid);
+        damage.add_crush(
+            &grid,
+            &Transform::IDENTITY,
+            &Crush {
+                point: Vec3::new(0.0, 2.0, 2.0),
+                direction: Vec3::new(1.0, 0.0, 0.0),
+                energy: (200.0 * 400.0 + 20.0) * CRUSH_COST,
+                against: None,
+            },
+        );
+        let marked = damage.marked(&grid);
+        assert_eq!(marked.len(), 400);
+        assert!(marked.iter().all(|(_, mark)| mark.carved == Carved::Debris));
+        assert!(
+            marked
+                .windows(2)
+                .all(|pair| key(pair[0].0) < key(pair[1].0))
+        );
+        let deepest = marked.iter().map(|(coord, _)| coord.x).max().unwrap_or(0);
+        let widest = marked
+            .iter()
+            .map(|(coord, _)| coord.y.abs_diff(20))
+            .max()
+            .unwrap_or(0);
+        assert!(deepest >= 2, "{deepest}");
+        assert!(widest > deepest + 1, "{deepest} deep, {widest} wide");
+    }
+
+    /// A crush spreads from cell to touching cell and never leaps a gap,
+    /// however much energy is left over.
+    #[test]
+    fn a_crush_never_leaps_a_gap() {
+        let mut grid = layered();
+        let gap = CellBox {
+            min: Coord { x: 5, y: 0, z: 0 },
+            max: Coord { x: 6, y: 39, z: 39 },
+        };
+        assert!(grid.fill(gap, 0).is_ok());
+        let mut damage = Damage::new(&grid);
+        damage.add_crush(
+            &grid,
+            &Transform::IDENTITY,
+            &Crush {
+                point: Vec3::new(0.0, 2.0, 2.0),
+                direction: Vec3::new(1.0, 0.0, 0.0),
+                energy: 1.0e6 * CRUSH_COST,
+                against: None,
+            },
+        );
+        let marked = damage.marked(&grid);
+        assert!(marked.len() > 4000, "{}", marked.len());
+        assert!(marked.iter().all(|(coord, _)| coord.x < 5));
+        assert!(damage.crushed().passed <= 0.0, "the energy ran out");
+    }
+
+    /// A crush against a body takes only the cells in the way of its box,
+    /// with a ragged edge, and what it cannot spend there has passed.
+    #[test]
+    fn a_crush_stays_in_the_way_of_the_other_body() {
+        let grid = layered();
+        let mut damage = Damage::new(&grid);
+        let other = Transform::new(voxel_math::Basis::IDENTITY, Vec3::new(-1.0, 1.5, 1.5));
+        damage.add_crush(
+            &grid,
+            &Transform::IDENTITY,
+            &Crush {
+                point: Vec3::new(0.0, 2.0, 2.0),
+                direction: Vec3::new(1.0, 0.0, 0.0),
+                energy: 6.0e6,
+                against: Some((other, Vec3::new(1.0, 1.0, 1.0))),
+            },
+        );
+        let marked = damage.marked(&grid);
+        assert!(marked.len() >= 64 * 5, "{}", marked.len());
+        let mut widths = std::collections::HashSet::new();
+        for (coord, _) in &marked {
+            assert!((7..=32).contains(&coord.y), "{coord:?}");
+            assert!((7..=32).contains(&coord.z), "{coord:?}");
+            if coord.z == 20 {
+                widths.insert((coord.x, coord.y.max(20)));
+            }
+        }
+        let reach = |x: u32| widths.iter().filter(|at| at.0 == x).map(|at| at.1).max();
+        assert!((0..5).any(|x| reach(x) != reach(0)), "the edge is ragged");
+        assert!(marked.iter().all(|(coord, _)| coord.x < 8), "it punches");
+        let crushed = damage.crushed();
+        assert!(crushed.passed > 1.0e6, "{crushed:?}");
+        assert!(crushed.passed < crushed.offered);
+    }
+
+    /// A fracture that spares rubble leaves debris that would come away as
+    /// a piece below the least size where it is: nothing of it fails, where
+    /// the plain fracture breaks it off.
+    #[test]
+    fn a_sparing_fracture_leaves_small_debris_in_place() {
+        let grid = layered();
+        let mut damage = Damage::new(&grid);
+        damage.add_crush(
+            &grid,
+            &Transform::IDENTITY,
+            &Crush {
+                point: Vec3::new(0.0, 2.0, 2.0),
+                direction: Vec3::new(1.0, 0.0, 0.0),
+                energy: (200.0 * 400.0 + 20.0) * CRUSH_COST,
+                against: None,
+            },
+        );
+        let Some(plain) = crate::fracture::Fracture::analyze(&grid, &damage, -1, false, true)
+        else {
+            panic!("the crush breaks cells off");
+        };
+        assert_eq!(plain.failed_cells().len(), 400);
+        let spared = crate::fracture::Fracture::analyze_sparing(
+            &grid,
+            &damage,
+            (-1, false),
+            (true, 4000),
+            &Alone,
+        );
+        assert!(spared.is_none(), "a piece of 400 cells is spared");
+        let kept = crate::fracture::Fracture::analyze_sparing(
+            &grid,
+            &damage,
+            (-1, false),
+            (true, 100),
+            &Alone,
+        );
+        assert!(kept.is_some_and(|found| found.failed_cells().len() == 400));
+    }
+
+    /// A crush takes rock for ten times and brick for three times what
+    /// plaster costs, and what it cannot spend the next crush spends.
+    #[test]
+    fn a_crush_pays_for_each_material() {
+        let grid = layered();
+        let mut damage = Damage::new(&grid);
+        let at = |x: f32, energy: f32| Crush {
+            point: Vec3::new(x, 2.0, 2.0),
+            direction: Vec3::new(1.0, 0.0, 0.0),
+            energy: energy * CRUSH_COST,
+            against: None,
+        };
+        damage.add_crush(&grid, &Transform::IDENTITY, &at(3.5, 1900.0));
+        assert!(damage.marked(&grid).is_empty(), "rock costs 2000 a cell");
+        damage.add_crush(&grid, &Transform::IDENTITY, &at(3.5, 2200.0));
+        assert_eq!(damage.marked(&grid).len(), 2);
+        let mut damage = Damage::new(&grid);
+        damage.add_crush(&grid, &Transform::IDENTITY, &at(2.5, 1900.0));
+        assert_eq!(damage.marked(&grid).len(), 3, "brick costs 600 a cell");
+        let mut damage = Damage::new(&grid);
+        damage.add_crush(&grid, &Transform::IDENTITY, &at(0.0, 150.0));
+        assert!(damage.marked(&grid).is_empty());
+        damage.add_crush(&grid, &Transform::IDENTITY, &at(0.0, 150.0));
+        assert_eq!(damage.marked(&grid).len(), 1);
     }
 
     /// The radii of a hole are brought into order.

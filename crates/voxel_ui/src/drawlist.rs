@@ -761,7 +761,7 @@ impl Painter for ListPainter {
         });
     }
 
-    /// Draws text.
+    /// Draws text, every glyph on whole pixels so that none is blurred.
     fn draw_text(&self, position: Vec2, text: &[u8], font_size: f32, color: Color) {
         if text.is_empty() || color.a <= 0.0 {
             return;
@@ -770,7 +770,7 @@ impl Painter for ListPainter {
             let metrics = state.atlas.face(font_size);
             let codes = decode_utf8(text);
             let mut pen = state.offset + position;
-            pen.y += metrics.ascent;
+            pen.y = (pen.y + metrics.ascent).round();
             state.texture = 0;
             for code in codes {
                 let Some(entry) = state.atlas.glyph(code, font_size) else {
@@ -778,7 +778,10 @@ impl Painter for ListPainter {
                 };
                 if entry.size.x > 0.0 && entry.size.y > 0.0 {
                     state.quad(&Quad {
-                        rect: Rect::new(pen + entry.offset, entry.size),
+                        rect: Rect::new(
+                            Vec2::new((pen.x + entry.offset.x).round(), pen.y + entry.offset.y),
+                            entry.size,
+                        ),
                         uv: entry.uv,
                         color,
                         mode: mode::GLYPH,
